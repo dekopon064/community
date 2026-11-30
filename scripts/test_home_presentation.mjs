@@ -133,12 +133,16 @@ check('no image and rejected image URL use default even with a supplied color; l
     assert(!list.includes('data-tone=')&&!list.includes('--home-card-'));
   }
 });
-check('approved pale surfaces retain readable navy text and distinct focus in both themes', () => {
-  const luminance=hex=>{
-    const c=hex.slice(1).match(/../g).map(x=>parseInt(x,16)/255).map(x=>x<=.04045?x/12.92:((x+.055)/1.055)**2.4);
-    return c[0]*.2126+c[1]*.7152+c[2]*.0722;
-  };
-  const contrast=(a,b)=>{const x=luminance(a),y=luminance(b);return (Math.max(x,y)+.05)/(Math.min(x,y)+.05);};
+function luminance(hex) {
+  const channels = hex.slice(1).match(/../g).map(byte => parseInt(byte, 16) / 255);
+  const [r, g, b] = channels.map(c => c <= 0.04045 ? c / 12.92 : ((c + 0.055) / 1.055) ** 2.4);
+  return r * 0.2126 + g * 0.7152 + b * 0.0722;
+}
+function contrast(a, b) {
+  const x = luminance(a), y = luminance(b);
+  return (Math.max(x, y) + 0.05) / (Math.min(x, y) + 0.05);
+}
+check('approved light surfaces retain readable navy text and distinct focus', () => {
   for(const colors of Object.values(approved)) for(const surface of Object.values(colors)) {
     for(const text of ['#102f5c','#3d5871','#52677c','#984419']) assert(contrast(text,surface)>=4.5,`${text} on ${surface}`);
     assert(contrast('#1e5e9d',surface)>=3);
@@ -147,5 +151,20 @@ check('approved pale surfaces retain readable navy text and distinct focus in bo
   assert(css.includes('background: var(--home-card-main,#E8E8F3)'));
   assert(css.includes('background: var(--home-card-peek,#F0F0F7)'));
   assert(!/data-tone=(peach|sage|mint)/.test(css));
+});
+check('all seven dark deck surfaces support readable labels and visible keyboard focus', () => {
+  const css = fs.readFileSync(path.join(root, 'app/components/HomeExperience.module.css'), 'utf8');
+  const globals = fs.readFileSync(path.join(root, 'app/globals.css'), 'utf8');
+  const theme = globals.match(/html\[data-theme="dark"\]\s*\{([^}]+)\}/)[1];
+  const tokens = Object.fromEntries([...theme.matchAll(/--color-([\w-]+):\s*(#[\da-f]{6});/gi)].map(m => [m[1], m[2]]));
+  const surfaces = [...css.matchAll(/\.stage(?: \[data-tone="([^"]+)"\])?\s*\{\s*--home-dark-surface:\s*(#[\da-f]{6})/gi)];
+  assert.deepEqual(surfaces.map(m => m[1] ?? 'default').sort(), Object.keys(approved).sort());
+  for (const [, tone, surface] of surfaces) {
+    for (const role of ['ink', 'primary-text', 'info-muted', 'info-status']) {
+      assert(contrast(tokens[role], surface) >= 4.5, `${role} on ${tone ?? 'default'}`);
+    }
+    assert(contrast(tokens.focus, surface) >= 3);
+  }
+  assert(contrast(tokens.focus, tokens.canvas) >= 3);
 });
 console.log(`${passed} home presentation checks passed; real DB/AI/network calls: 0`);
