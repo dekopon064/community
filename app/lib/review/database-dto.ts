@@ -39,7 +39,18 @@ export function databaseItem(data: unknown, kind: ReviewKind, id: string): Revie
     if (base.source.name === 'seoul_culture_portal') {
       const r=object(v.collectionReview);
       if (!Array.isArray(r.issues)||r.issues.length>100||!Array.isArray(r.matches)||r.matches.length>100||!/^[a-f0-9]{64}$/.test(string(r.observedRevision))) throw new ReviewFailure('unavailable');
-      collectionReview={outcome:choice(r.outcome,['new_review','change_review','duplicate_skipped','scope_excluded']),observedRevision:string(r.observedRevision),
+      let festival;
+      if (r.festival != null && r.observedRevision === base.revision) {
+        const evidence = object(r.festival);
+        if (!Array.isArray(evidence.fields) || typeof evidence.facilityOnly !== 'boolean' ||
+            typeof evidence.periodConflict !== 'boolean') throw new ReviewFailure('unavailable');
+        festival = {revision:base.revision, category:string(evidence.category), facilityOnly:evidence.facilityOnly,
+          periodConflict:evidence.periodConflict, fields:evidence.fields.map(entry => {
+            const f=object(entry);
+            return {field:choice(f.field,['venue','period','hours','audience','fee'] as const),value:string(f.value)};
+          })};
+      }
+      collectionReview={...(festival?{festival}:{}),outcome:choice(r.outcome,['new_review','change_review','duplicate_skipped','scope_excluded']),observedRevision:string(r.observedRevision),
         issues:r.issues.map(value=>{const i=object(value);return{code:string(i.code),field:string(i.field),evidence:strings(i.evidence)};}),
         matches:r.matches.map(value=>{const m=object(value);if(!/^[a-f0-9-]{36}$/.test(string(m.id)))throw new ReviewFailure('unavailable');return{id:string(m.id),title:string(m.title),source:string(m.source),kind:choice(m.kind,['same_official_identity','possible_overlap'])};})};
     }

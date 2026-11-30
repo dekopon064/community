@@ -66,6 +66,21 @@ const markup = renderToStaticMarkup(React.createElement(Panel, { review }));
 for (const text of ['중복 비교 대상', '11:00~19:30', '11:00~19:00', '수집된 근거 없음', '기존 저장값·운영자 판단', '&lt;script&gt;']) check(markup.includes(text), `Render: ${text}`);
 check(!markup.includes('<script>'), 'Untrusted source text escaped');
 check(!markup.includes('<button'), 'Read panel adds no write action');
+// Previously stored observation facts are exposed individually, at the reviewed revision only.
+const sourceFields = Object.entries({venue:'마포아트센터 아트홀맥, 플레이맥',period:'2026-06-04 ~ 2026-12-23',
+  hours:'프로그램별 상이',audience:'8세 이상 관람가능',fee:'프로그램별 상이'}).map(([field,value])=>({field,value}));
+const portalEvidence={category:'축제-문화/예술',facilityOnly:false,periodConflict:false,fields:sourceFields};
+const collectionReview={...dto.collectionReview,outcome:'new_review',observedRevision:dto.revision,festival:portalEvidence};
+const actual=databaseItem({...dto,collectionReview},'facts',dto.id).collectionReview;
+const display=renderToStaticMarkup(React.createElement(Panel,{review:actual}));
+for(const {value} of sourceFields)check(display.includes(value),'Displayed structured field '+value);
+check(actual.festival.revision===dto.revision,'Evidence bound to revision');
+const old=databaseItem({...dto,collectionReview:{...collectionReview,observedRevision:'0'.repeat(64)}},'facts',dto.id);
+check(!old.collectionReview.festival,'Unreviewed change is not a default');
+for(const name of ['myseoul_program','seoul_reservation']){
+  const other=databaseItem({...dto,source:{...dto.source,name},collectionReview},'facts',dto.id);
+  check(!other.collectionReview,'No portal evidence on other providers');
+}
 // A standalone local preview renders the PRODUCT component with SYNTHETIC DTO.
 // It is outside app routes, never a fixture fallback for product requests.
 if (process.argv.includes('--preview')) {

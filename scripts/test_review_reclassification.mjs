@@ -178,5 +178,87 @@ try{
  modeInputs.props.onChange({...undecided.filters,delivery:{status:'known',value:'onsite'}});
  ok(!text(render()).includes('대상 지역의 원문 근거'));
  eq(states[1].scope,'unknown');eq(states[1].evidence,'');
+ // Historic Seoul Culture Portal FESTIVAL observations via the actual panel, handler and store.
+ const {festivalDraft}=load('app/lib/review/festivalDraft.ts');
+ const publishedFacts = {...absentCategory, facts:{...absentCategory.facts,delivery:'unknown'}};
+ const makeSource = (range, entries={}) => ({
+   revision,category:'축제-문화/예술',facilityOnly:false,periodConflict:false,
+   fields:Object.entries({period:range,...entries}).map(([field,value])=>({field,value}))
+ });
+ const mapo=makeSource('2026-06-04 ~ 2026-12-23',{venue:'마포아트센터 아트홀맥, 플레이맥',audience:'8세 이상 관람가능',hours:'프로그램별 상이',fee:'프로그램별 상이'});
+ const choose=value=>nodes(render()).find(n=>n?.props?.id==='classification-category').props.onChange({target:{value}});
+ let officeRecord, writeCount=0;
+ const officeStore=new ClassificationStore({rpc:async(name,args)=>{
+   if(name==='admin_review_reclassify'){
+     eq(args.p_classification_version,officeRecord.classificationVersion);
+     eq(args.p_version,officeRecord.version);eq(args.p_revision,officeRecord.revision);eq(args.p_actor,id);
+     writeCount++;
+     officeRecord={...officeRecord,active:true,classificationVersion:1,version:'d'.repeat(64),
+       facts:args.p_facts,category:args.p_facts.category,filters:args.p_filters,note:args.p_note};
+   } else eq(name,'admin_review_classification_detail');
+   return {data:officeRecord,error:null};
+ }});
+ globalThis.fetch=(_u,o={})=>classificationRequest(o.body?req(JSON.parse(o.body)):new Request(url),id,{
+   authorize:async()=>({userId:id}),store:()=>officeStore});
+ async function mountPortal(record,source){
+   officeRecord=record; props.festival=source; states=[];refs=[];render();effects[0]();await settle();
+ }
+ await mountPortal(publishedFacts,mapo);
+ eq(states[0].category,'');eq(states[1].category,'event');eq(writeCount,0);
+ eq(states[1].eventStart,'2026-06-04');eq(states[1].eventEnd,'2026-12-23');
+ eq(states[1].deadlineOn,'');eq(states[2].location.status,'unknown');eq(states[2].topic.status,'unknown');
+ eq(states[2].schedule.value.occurrences[0].start.precision,'day');
+ // Operator fills only the remaining fields. No category selection is needed to save.
+ const editFacts=()=>nodes(render()).find(n=>n?.props?.idPrefix==='classification-');
+ editFacts().props.onChange({...states[1],delivery:'offline'});
+ const editEvent=()=>nodes(render()).find(n=>n?.props?.prefix==='classification');
+ editEvent().props.onChange({...states[2],topic:{status:'known',value:'culture_arts'},location:sourceFilters.location});
+ const beforeSwitch=structuredClone({facts:states[1],filters:states[2]});
+ choose('program');eq(states[1].deadlineOn,'');choose('event');
+ eq({facts:states[1],filters:states[2]},beforeSwitch);eq(writeCount,0);
+ ok(editEvent().props.fields.includes('topic'));ok(editFacts().props.editableFields.includes('delivery'));
+ await nodes(render()).find(n=>n?.type==='form').props.onSubmit({preventDefault(){}});
+ eq(writeCount,1);eq(officeRecord.category,'event');
+ await mountPortal(officeRecord,mapo);eq(states[1],beforeSwitch.facts);eq(states[2],beforeSwitch.filters);eq(writeCount,1);
+ // Synthetic periods and hours below exercise separation; they are not production readbacks.
+ const sculpture=makeSource('2026-08-29 ~ 2026-11-30',{hours:'전시 상시 운영 / 체험 프로그램 11:00~17:00'});
+ await mountPortal(publishedFacts,sculpture);
+ const sculptureSchedule=structuredClone(states[2].schedule);
+ eq(sculptureSchedule.value.occurrences,[{start:{value:'2026-08-29',precision:'day'},end:{value:'2026-11-30',precision:'day'}}]);
+ choose('living');choose('event');eq(states[2].schedule,sculptureSchedule);
+ const skating=makeSource('2026-12-18 ~ 2027-02-09',{venue:'서울광장 스케이트장',fee:'1,000원'});
+ await mountPortal({...publishedFacts,sourceReasons:['portal_booking_unknown']},skating);
+ eq(states[1].category,'event');eq(states[0].sourceReasons,['portal_booking_unknown']);
+ for(const [e,category,d1] of [
+   [{...mapo,periodConflict:true},'event',''],
+   [{...mapo,fields:[...mapo.fields,{field:'period',value:'2026-07-01 ~ 2026-12-23'}]},'event',''],
+   [makeSource('2026-02-30 ~ 2026-12-23'),'event',''],
+   [{...mapo,facilityOnly:true},'',''],[{...mapo,category:'상설시설'},'',''],
+   [{...mapo,revision:'f'.repeat(64)},'',''],[undefined,'','']
+ ]){
+   await mountPortal(publishedFacts,e);eq(states[1].category,category);eq(states[1].eventStart,d1);
+ }
+ eq(festivalDraft(programItem,mapo),programItem);
+ const corrected={...officeRecord,category:'event',active:true,classificationVersion:1,
+   facts:{...beforeSwitch.facts,eventStart:'2026-07-01',eventEnd:'2026-07-15'}};
+ eq(festivalDraft(corrected,mapo),corrected);
+ const dated={...publishedFacts,drafts:{event:{facts:{...publishedFacts.facts,category:'event',
+   eventStart:'2026-07-10',eventEnd:'2026-07-12'},filters:classificationFilters('event',null)}}};
+ await mountPortal(dated,mapo);eq(states[1].eventStart,'2026-07-10');eq(states[1].eventEnd,'2026-07-12');
+ const savedEventFacts={...dated.drafts.event.facts,eventStart:'2026-08-02',eventEnd:'2026-08-07'};
+ await mountPortal({...publishedFacts,category:'event',facts:savedEventFacts},mapo);
+ eq(states[1].eventStart,'2026-08-02');eq(states[1].eventEnd,'2026-08-07');
+ for(const source of [mapo,sculpture,skating]){
+   const record={...publishedFacts,sourceReasons:['portal_booking_unknown']};
+   await mountPortal(record,source);
+   const range=[states[1].eventStart,states[1].eventEnd];
+   if(source!==mapo){choose('program');choose('event');}
+   editFacts().props.onChange({...states[1],delivery:'offline'});
+   editEvent().props.onChange({...states[2],topic:{status:'known',value:'festival_exchange'},location:sourceFilters.location});
+   await nodes(render()).find(n=>n?.type==='form').props.onSubmit({preventDefault(){}});
+   await mountPortal(officeRecord,source);
+   eq(states[0].active,true);eq([states[1].eventStart,states[1].eventEnd],range);eq(states[0].sourceReasons,record.sourceReasons);
+ }
+ eq(writeCount,4);delete props.festival;
  console.log(JSON.stringify({checks,syntheticOnly:true,externalConnections:0,result:'passed'}));
 }finally{globalThis.fetch=originalFetch;globalThis.requestAnimationFrame=originalRAF;}

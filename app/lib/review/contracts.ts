@@ -29,8 +29,12 @@ type BaseItem = {
   source: { name: string; title: string; url: string; body: string };
   history: History[];
 };
+export type FestivalEvidence = {
+  revision: string; category: string; facilityOnly: boolean; periodConflict: boolean;
+  fields: {field:'venue'|'period'|'hours'|'audience'|'fee'; value:string}[];
+};
 export type FactsItem = BaseItem & {
-  collectionReview?: { outcome: string; observedRevision: string; issues: {code:string;field:string;evidence:string[]}[]; matches: {id:string;title:string;source:string;kind:string}[] };
+  collectionReview?: { festival?: FestivalEvidence; outcome: string; observedRevision: string; issues: {code:string;field:string;evidence:string[]}[]; matches: {id:string;title:string;source:string;kind:string}[] };
   filterInfo?: FilterInfo;
   kind: "facts"; facts: Facts; reasons: string[];
   editableFields?: (keyof Facts)[];

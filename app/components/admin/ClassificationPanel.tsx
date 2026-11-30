@@ -1,7 +1,8 @@
 'use client';
 import {useEffect,useRef,useState} from 'react';
 import type {ReactNode} from 'react';
-import type {Category,Facts,CandidateContent} from '@/app/lib/review/contracts';
+import {festivalDraft} from '@/app/lib/review/festivalDraft';
+import type {Category,Facts,CandidateContent,FestivalEvidence} from '@/app/lib/review/contracts';
 import {ReviewFailure} from '@/app/lib/review/contracts';
 import {classificationCategories,classificationCommand,classificationDetail,classificationFields,classificationFilterFacts,classificationMissing,classificationMatches,classificationApplyCommand,classificationSelection,classificationConfirmationNote,classificationMode,classificationUsesVenue} from '@/app/lib/review/classification';
 import type {ClassificationDetail} from '@/app/lib/review/classification';
@@ -20,9 +21,10 @@ async function request(id:string,body?:unknown,signal?:AbortSignal) {
   return classificationDetail(b?.item,id);
 }
 function initialDraft(item:ClassificationDetail) {
-  return !item.active&&item.category?classificationSelection(item,item.facts,item.filters,item.category):{facts:item.facts,filters:item.filters};
+  const category = item.category || item.suggestedCategory;
+  return !item.active&&category?classificationSelection(item,item.facts,item.filters,category):{facts:item.facts,filters:item.filters};
 }
-export default function ClassificationPanel({id,disabled,onBlocked,onActive,onSaved,reference,overview,sourceReasonLabel,compactReference=false}:{id:string;disabled:boolean;onBlocked:(v:boolean)=>void;onActive:(v:boolean)=>void;onSaved?:()=>Promise<void>;reference?:ReactNode;overview?:ReactNode;sourceReasonLabel?:(code:string)=>string;compactReference?:boolean}) {
+export default function ClassificationPanel({id,disabled,onBlocked,onActive,onSaved,reference,overview,sourceReasonLabel,compactReference=false,festival}:{festival?:FestivalEvidence;id:string;disabled:boolean;onBlocked:(v:boolean)=>void;onActive:(v:boolean)=>void;onSaved?:()=>Promise<void>;reference?:ReactNode;overview?:ReactNode;sourceReasonLabel?:(code:string)=>string;compactReference?:boolean}) {
   const[item,setItem]=useState<ClassificationDetail|null>(null),[facts,setFacts]=useState<Facts|null>(null),[filters,setFilters]=useState<ContentFilters|null>(null);
   const[opened,setOpened]=useState(false),[busy,setBusy]=useState(false),[error,setError]=useState(''),[notice,setNotice]=useState(''),[note,setNote]=useState('');
   const[errors,setErrors]=useState<Record<string,string>>({}),[pending,setPending]=useState(false),[uncertain,setUncertain]=useState(false);
@@ -30,20 +32,23 @@ export default function ClassificationPanel({id,disabled,onBlocked,onActive,onSa
   const[editorKey,setEditorKey]=useState(0);
   const sending=useRef(false),region=useRef<HTMLElement>(null);
   const attempted=useRef<ReturnType<typeof classificationCommand>|null>(null);
-  const drafts=useRef<Partial<Record<Category,{facts:Facts;filters:ContentFilters|null}>>>({});
+  const drafts=useRef<Partial<Record<Category,{facts:Facts;filters:ContentFilters|null;editing:string[]}>>>({});
   const appliedAttempt=useRef<ReturnType<typeof classificationApplyCommand>|null>(null);
   const[publicOpened,setPublicOpened]=useState(false),[publicContent,setPublicContent]=useState<CandidateContent|null>(null),[publicChecked,setPublicChecked]=useState(false),[publicNote,setPublicNote]=useState('');
   const[rowEdit,setRowEdit]=useState<{key:string;facts:Facts;filters:ContentFilters|null;version:string;pending:boolean;error:string}|null>(null);
   const rowEditKey=rowEdit?.key;
   const rowEditing=rowEdit!==null;
-  const dirty=Boolean(opened&&item&&(JSON.stringify(facts)!==JSON.stringify(item.facts)||JSON.stringify(filters)!==JSON.stringify(item.filters)||note!==item.note||pending));
-  useEffect(()=>{const c=new AbortController();request(id,undefined,c.signal).then(next=>{if(c.signal.aborted)return;const selected=initialDraft(next);setItem(next);setFacts(selected.facts);setFilters(selected.filters);setNote(next.note);if(!next.category)setOpened(true);onActive(next.active);}).catch(e=>{if(!c.signal.aborted)setError(failureText[e.code]??'분류 상태를 불러오지 못했습니다.');});return()=>c.abort();},[id,onActive]);
+  // This panel is keyed by item ID and review version. Same-version parent renders must preserve edits.
+  const [source] = useState(festival);
+  const initial = item?.suggestedCategory ? initialDraft(item) : item;
+  const dirty=Boolean(opened&&item&&initial&&(JSON.stringify(facts)!==JSON.stringify(initial.facts)||JSON.stringify(filters)!==JSON.stringify(initial.filters)||note!==item.note||pending));
+  useEffect(()=>{const c=new AbortController();request(id,undefined,c.signal).then(record=>{if(c.signal.aborted)return;const next=festivalDraft(record,source);const selected=initialDraft(next);setItem(next);setFacts(selected.facts);setFilters(selected.filters);setNote(next.note);if(!next.category)setOpened(true);onActive(next.active);}).catch(e=>{if(!c.signal.aborted)setError(failureText[e.code]??'분류 상태를 불러오지 못했습니다.');});return()=>c.abort();},[id,onActive,source]);
   useEffect(()=>{onBlocked(busy||opened||publicOpened);return()=>onBlocked(false);},[busy,opened,publicOpened,onBlocked]);
   useEffect(()=>{onActive(Boolean(item?.active||opened));},[item?.active,opened,onActive]);
   useEffect(()=>{if(!dirty&&!publicOpened&&!rowEditing)return;const warn=(e:BeforeUnloadEvent)=>{e.preventDefault();e.returnValue='';};window.addEventListener('beforeunload',warn);return()=>window.removeEventListener('beforeunload',warn);},[dirty,publicOpened,rowEditing]);
   useEffect(()=>{if(rowEditKey){const input=region.current?.querySelector<HTMLElement>(`[data-classification-row="${rowEditKey}"]`)?.querySelector<HTMLElement>('input,select,textarea');const optional=input?.closest<HTMLDetailsElement>('[data-optional-review-input]');if(optional)optional.open=true;input?.focus();}},[rowEditKey]);
   function accept(next:ClassificationDetail){const selected=initialDraft(next);setItem(next);setFacts(selected.facts);setFilters(selected.filters);setNote(next.note);setPending(false);setUncertain(false);setEditing([]);setRowEdit(null);setEditorKey(k=>k+1);drafts.current={};onActive(next.active);}
-  async function read(){if(sending.current)return;setBusy(true);try{const next=await request(id);const sent=attempted.current;
+  async function read(){if(sending.current)return;setBusy(true);try{const next=festivalDraft(await request(id),source);const sent=attempted.current;
     if(uncertain&&appliedAttempt.current&&next.publication?.applied&&next.classificationVersion===appliedAttempt.current.classificationVersion&&JSON.stringify(next.publication.content)===JSON.stringify(appliedAttempt.current.content)){accept(next);setPublicOpened(false);setError('');setNotice('읽기 확인으로 이전 공개 재분류 적용 완료를 확인했습니다. 다시 쓰지 않았습니다.');if(onSaved){try{await onSaved();}catch{setNotice('읽기 확인으로 저장 완료를 확인했지만 기존 검토 화면을 갱신하지 못했습니다. 화면을 다시 확인해 주세요.');}}}
     else if(uncertain&&sent&&classificationMatches(next,sent)){accept(next);setOpened(false);setError('');setNotice('읽기 확인으로 이전 분류 저장 완료를 확인했습니다. 새 저장·AI 실행은 하지 않았습니다.');if(onSaved){try{await onSaved();}catch{setNotice('읽기 확인으로 저장 완료를 확인했지만 기존 검토 화면을 갱신하지 못했습니다. 화면을 다시 확인해 주세요.');}}}
     else{setItem(next);onActive(next.active);setPublicChecked(false);setNotice('현재 저장 상태를 확인했습니다. 입력은 유지했습니다. 최신 저장값과 보존한 입력을 다시 대조하세요. 최신 저장값을 사용하려면 입력 취소를 선택하세요.');}
@@ -71,11 +76,19 @@ export default function ClassificationPanel({id,disabled,onBlocked,onActive,onSa
     <div className="flex flex-wrap gap-3"><button type="button" className={primaryButton} disabled={locked||rowEdit.pending} onClick={()=>{try{const invalid=region.current?.querySelector<HTMLElement>(`[data-classification-row="${key}"]`)?.querySelector<HTMLInputElement>('input:invalid,select:invalid');if(invalid){invalid.reportValidity();throw Error('invalid');}const next=rowEdit.filters?parseContentFilters(rowEdit.filters):null;setFacts(rowEdit.facts);setFilters(next);setEditing(keys=>[...new Set([...keys,key])]);closeRow(key);}catch{setRowEdit({...rowEdit,error:'선택값·지역·날짜 형식을 확인해 주세요. 입력은 유지합니다.'});}}}>초안에 적용</button><button type="button" className={secondaryButton} disabled={busy} onClick={()=>closeRow(key)}>취소</button></div><p className="text-sm text-info-muted">아직 저장하지 않습니다. 취소하면 이번 행의 편집만 취소합니다.</p>
   </div>;}
   return <section ref={region} className={compactLayout ?? "my-6 border-b border-info-rule pb-6"} aria-label="공통 카테고리 검토" aria-busy={busy} onClick={e=>{if((e.target as HTMLElement).closest('[data-classification-open]')&&!disabled&&!busy&&!rowEditing&&!publicOpened&&!uncertain&&item.editable){setOpened(true);requestAnimationFrame(()=>region.current?.querySelector<HTMLSelectElement>('#classification-category')?.focus());}}}>
-    <div className="flex flex-wrap items-center justify-between gap-3"><p className="font-semibold">카테고리: {item.category?categories[item.category]:'분류 확인 필요'}</p><button type="button" className={secondaryButton} disabled={disabled||busy||publicOpened||rowEditing||!item.editable||opened&&dirty} onClick={()=>{setOpened(v=>!v);setError('');appliedAttempt.current=null;}}>{opened?'분류 변경 닫기':item.active?'분류·필수값 다시 확인':'분류 변경'}</button></div>
+    <div className="flex flex-wrap items-center justify-between gap-3"><p className="font-semibold">카테고리: {item.category?categories[item.category]:item.suggestedCategory?'행사 (공식 축제 목록 기본값)':'분류 확인 필요'}</p><button type="button" className={secondaryButton} disabled={disabled||busy||publicOpened||rowEditing||!item.editable||opened&&dirty} onClick={()=>{setOpened(v=>!v);setError('');appliedAttempt.current=null;}}>{opened?'분류 변경 닫기':item.active?'분류·필수값 다시 확인':'분류 변경'}</button></div>
     {!item.editable&&<p className="mt-2 text-sm text-info-muted">처리 중이거나 제외된 항목입니다. 기존 처리 상태를 먼저 확인해 주세요.</p>}
     {item.active&&!opened&&<p className="mt-3 leading-7 text-info-body">{item.ready?'새 분류의 사실·필터 확인을 마쳤습니다. 후보 처리는 별도 실행입니다.':'새 분류에 남은 확인사항이 있습니다. 분류·필수값을 다시 확인해 주세요.'}</p>}
     {opened&&<div className="mt-5 space-y-6">
-      <label className="block font-semibold">{mode==='initial'?'카테고리 확정':mode==='confirm'?'현재 카테고리 확인':'변경할 카테고리'}<select id="classification-category" className={fieldClass} value={facts.category} disabled={busy||uncertain||rowEdit!==null} form={`classification-form-${id}`} required onChange={e=>{const cat=e.target.value as Category;drafts.current[facts.category]={facts:structuredClone(facts),filters:structuredClone(filters)};const restored=drafts.current[cat];const next=restored?structuredClone(restored):classificationSelection(item,facts,filters,cat);setFacts(next.facts);setFilters(next.filters);setEditing([]);setPending(false);setEditorKey(k=>k+1);}}><option value="" disabled>선택해 주세요</option>{classificationCategories.map(c=><option key={c} value={c}>{categories[c]}</option>)}</select></label>
+      <label className="block font-semibold">{mode==='initial'?'카테고리 확정':mode==='confirm'?'현재 카테고리 확인':'변경할 카테고리'}<select id="classification-category" className={fieldClass} value={facts.category} disabled={busy||uncertain||rowEdit!==null||Boolean(source&&pending)} form={`classification-form-${id}`} required onChange={e=>{
+        const category=e.target.value as Category;
+        drafts.current[facts.category]={facts:structuredClone(facts),filters:structuredClone(filters),editing};
+        const restored=drafts.current[category];
+        const next=restored??classificationSelection(item,facts,filters,category);
+        setFacts(next.facts);setFilters(next.filters);
+        setEditing(source&&restored?restored.editing:[]);setPending(false);setEditorKey(k=>k+1);
+      }}><option value="" disabled>선택해 주세요</option>{classificationCategories.map(c=><option key={c} value={c}>{categories[c]}</option>)}</select></label>
+      {source&&pending&&<p role="status">작성 중인 반복 일정으로 회차를 만든 뒤 분류를 전환할 수 있습니다.</p>}
       <section className={reviewOverview} aria-label="재분류 확인사항"><h3 className="font-bold">이번에 확인할 사항 · {missing.length}개</h3><p className="mt-2 text-sm leading-6">{!facts.category?'카테고리를 선택하면 해당 분류에 부족한 입력을 표시합니다.':mode==='initial'?'미정 분류를 확정합니다. 기존 값은 보존하고 해당 분류에 부족한 항목만 확인합니다.':mode==='confirm'?'현재 분류를 유지합니다. 기존 값은 보존하고 누락된 항목만 확인합니다.':'기존 값은 유지하고 새 분류에 부족한 항목만 표시합니다. 신청 기간과 행사 일정은 서로 바꾸지 않습니다.'} 분류별 작성 중인 입력도 보존합니다.</p>
         {missing.length?<ul className="mt-3 flex flex-wrap gap-x-4 gap-y-2">{missing.map(k=><li key={k}><button type="button" disabled={busy||uncertain||rowEditing} className="min-h-11 py-2 font-semibold underline underline-offset-4 disabled:opacity-45" onClick={()=>jump(k)}>{label(k)} · 확인 필요</button></li>)}</ul>:<p className="mt-3">필수 입력이 채워졌습니다. 원문과 대조한 뒤 저장해 주세요.</p>}
         {item.sourceReasons.length>0&&<p className="mt-3 text-sm leading-6">남은 사실 확인: {[...new Set(item.sourceReasons.map(r=>sourceReasonLabel?.(r)??reasonText(r).title))].join(' · ')}. 분류 선택만으로 확인 완료가 되지 않습니다.</p>}

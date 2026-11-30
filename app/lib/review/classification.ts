@@ -23,6 +23,7 @@ export type ClassificationDetail = {
   id: string; revision: string; version: string; classificationVersion: number; active: boolean;
   category: Category; facts: Facts; filters: ContentFilters | null; note: string;
   editable: boolean; ready: boolean; reasons: string[]; sourceReasons: string[];
+  suggestedCategory?: 'event';
   drafts?: Partial<Record<Category, {facts: Facts; filters: ContentFilters | null}>>;
   publication?: {version:string; category:Category; content:CandidateContent; applied:boolean} | null;
 };
