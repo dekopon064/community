@@ -45,7 +45,7 @@
 @keyframes home-card-enter { from { opacity: 0; transform: translateX(var(--home-enter-x)); } to { opacity: 1; transform: translateX(0); } }
 @keyframes home-card-exit { from { opacity: 1; transform: translateX(0); } to { opacity: 0; transform: translateX(calc(-1 * var(--home-enter-x))); } }
 .contentCard { display: block; color: inherit; min-width: 0; }
-.featuredCard,.peek { --color-primary-text: #102f5c; --color-info-body: #3d5871; --color-info-muted: #52677c; --color-info-surface: #f9fcff; --color-info-status: #984419; --color-focus: #1e5e9d; }
+:global(html:not([data-theme="dark"])) :is(.featuredCard,.peek) { --color-primary-text: #102f5c; --color-info-body: #3d5871; --color-info-muted: #52677c; --color-info-surface: #f9fcff; --color-info-status: #984419; --color-focus: #1e5e9d; }
 .featuredCard,.home .peek { color: var(--color-primary-text); }
 .featuredCard { width: 100%; min-height: 280px; padding: 20px 28px; border-radius: 16px; background: var(--home-card-main,#E8E8F3); box-shadow: var(--shadow-premium-sm); }
 .cardGrid { display: grid; grid-template-columns: minmax(0,1fr) 210px; grid-template-rows: auto 1fr auto auto; column-gap: 24px; row-gap: 12px; height: 100%; align-content: start; }
@@ -81,6 +81,29 @@
 .previousPeek { grid-column: 1; justify-self: start; }
 .nextPeek { grid-column: 3; justify-self: end; padding: 16px 20px 16px 48px; }
 .peek:focus-visible { z-index: 3; }
+
+/* The poster's approved tone stays the same as the card moves through the deck. */
+.stage { --home-dark-surface: #393847; }
+.stage [data-tone="orange"] { --home-dark-surface: #47382f; }
+.stage [data-tone="yellow"] { --home-dark-surface: #403c2d; }
+.stage [data-tone="green"]  { --home-dark-surface: #2d403b; }
+.stage [data-tone="blue"]   { --home-dark-surface: #323b4b; }
+.stage [data-tone="purple"] { --home-dark-surface: #40364a; }
+.stage [data-tone="red"]    { --home-dark-surface: #43242d; }
+
+:global(html[data-theme="dark"]) .featuredCard {
+  background-color: var(--home-dark-surface);
+  color: var(--color-ink);
+  --color-info-body: var(--color-primary-text);
+}
+:global(html[data-theme="dark"]) .home .peek {
+  background-color: color-mix(in srgb, var(--home-dark-surface) 45%, var(--color-canvas));
+}
+:global(html[data-theme="dark"]) .home :is(.featuredCard,.peek):focus-visible {
+  box-shadow: 0 0 0 2px var(--color-canvas);
+  outline: 3px solid var(--color-focus);
+  outline-offset: 2px;
+}
 .stage[data-count="0"],.stage[data-count="1"] { display: block; max-width: 840px; margin-inline: auto; cursor: auto; }
 .stage[data-count="2"] { grid-template-columns: minmax(0,1fr) 180px; max-width: 1020px; margin-inline: auto; }
 .stage[data-count="2"] .deck { grid-column: 1; }
