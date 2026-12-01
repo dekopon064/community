@@ -54,7 +54,7 @@ check('keyboard focus stops persistently until explicit Play, including after ho
 check('click Pause cannot turn back on when pointer focus runs before click',()=>{seed();call(()=>rotation().props.onPointerDown());call(()=>tree.props.onFocusCapture());call(()=>rotation().props.onClick());tick(15000);assert.equal(active(),0);assert.equal(rotation().props['aria-label'],'대표 콘텐츠 자동 전환 재생');call(()=>rotation().props.onPointerDown());call(()=>rotation().props.onClick());tick(5000);assert.equal(active(),1);});
 check('same-dot manual choice resets the interval without adding timers',()=>{seed();tick(4000);call(()=>node(n=>n.props?.['data-dot']===0).props.onClick());assert.equal(timers.size,1);tick(4999);assert.equal(active(),0);tick(1);assert.equal(active(),1);});
 check('drag/swipe pauses, moves once, suppresses click and resets the interval',()=>{seed();const e=pointer();call(()=>stage().props.onPointerDown(e));tick(10000);assert.equal(active(),0);call(()=>stage().props.onPointerMove({...e,clientX:100}));call(()=>stage().props.onPointerUp({...e,clientX:100}));assert.equal(active(),1);let prevented=0;stage().props.onClickCapture({detail:1,preventDefault(){prevented++;},stopPropagation(){}});assert.equal(prevented,1);tick(4999);assert.equal(active(),1);tick(1);assert.equal(active(),2);});
-check('vertical scroll and cancelled/lost pointer leave no stuck pause or unintended navigation',()=>{seed();const e=pointer();call(()=>stage().props.onPointerDown(e));call(()=>stage().props.onPointerMove({...e,clientY:200}));call(()=>stage().props.onPointerUp({...e,clientY:200}));assert.equal(active(),0);call(()=>stage().props.onPointerDown(e));call(()=>stage().props.onPointerCancel(e));call(()=>stage().props.onLostPointerCapture());tick(5000);assert.equal(active(),1);});
+check('vertical scroll and cancelled/lost pointer leave no stuck pause or unintended navigation',()=>{seed();const e=pointer();call(()=>stage().props.onPointerDown(e));call(()=>stage().props.onPointerMove({...e,clientY:200}));call(()=>stage().props.onPointerUp({...e,clientY:200}));assert.equal(active(),0);call(()=>stage().props.onPointerDown(e));call(()=>stage().props.onPointerCancel(e));call(()=>stage().props.onLostPointerCapture({...e,target:e.currentTarget}));tick(5000);assert.equal(active(),1);});
 check('hidden tab and offscreen pause without backlog and resume after five fresh seconds',()=>{seed();tick(4000);visible=false;emit('document','visibilitychange');tick(30000);assert.equal(active(),0);visible=true;emit('document','visibilitychange');tick(4999);assert.equal(active(),0);tick(1);assert.equal(active(),1);call(()=>observer.cb([{isIntersecting:false}]));tick(30000);assert.equal(active(),1);call(()=>observer.cb([{isIntersecting:true}]));tick(5000);assert.equal(active(),2);});
 check('reduced motion starts paused and changes stop rotation; explicit Play is required',()=>{seed(6,'ja',true);assert.equal(timers.size,0);assert.equal(rotation().props['aria-label'],'ピックアップの自動切替を再生');call(()=>rotation().props.onClick());tick(5000);assert.equal(active(),1);emit('motion','change');tick(5000);assert.equal(active(),1);reduced=false;emit('motion','change');tick(5000);assert.equal(active(),1);});
 check('overview stops rotation, locks scrolling and restores opener without automatic resume',()=>{seed();call(()=>button('대표 콘텐츠 6개 모두 보기').props.onClick());assert(modalCalls.includes('open'));assert.equal(document.body.style.overflow,'hidden');tick(10000);assert.equal(active(),0);call(()=>button('닫기').props.onClick());assert.equal(document.body.style.overflow,undefined);tick(5000);assert.equal(active(),0);assert(focuses>0);});
@@ -69,4 +69,28 @@ check('rapid alternating navigation replaces motion without queues and ignores s
 check('same dot after completion does not replay motion or steal focus',()=>{seed();call(()=>button('다음 콘텐츠').props.onClick());finish(currentSlide());const key=currentSlide().key;call(()=>node(n=>n.props?.['data-dot']===1).props.onClick());assert.equal(currentSlide().key,key);assert.equal(currentSlide().props['data-enter'],undefined);assert.equal(exits().length,0);assert.equal(focuses,0);});
 check('reduced motion permits explicit autoplay but never enters or leaves animated layers',()=>{seed(6,'ja',true);call(()=>rotation().props.onClick());tick(5000);assert.equal(active(),1);assert.equal(currentSlide().props['data-enter'],undefined);assert.equal(exits().length,0);reduced=false;emit('motion','change');assert.equal(currentSlide().props['data-enter'],undefined);assert.equal(exits().length,0);call(()=>button('次のコンテンツ').props.onClick());assert.equal(currentSlide().props['data-enter'],'next');reduced=true;emit('motion','change');assert.equal(currentSlide().props['data-enter'],undefined);assert.equal(exits().length,0);assert.equal(timers.size,0);});
 check('replaced content set and single-card states cannot show an outgoing card from the old set',()=>{seed();call(()=>button('다음 콘텐츠').props.onClick());props={...props,items:props.items.map(item=>({...item,id:item.id+'new'}))};commit();assert.equal(exits().length,0);props={...props,items:list(1)};commit();assert.equal(exits().length,0);assert.equal(currentSlide().props['data-enter'],undefined);});
+check('a touch capture handoff from a card child to the stage preserves the swipe', () => {
+  seed();
+  const e = pointer();
+  const child = {};
+  call(() => stage().props.onPointerDown({ ...e, target: child }));
+  call(() => stage().props.onPointerMove({ ...e, target: child, clientX: 184 }));
+  call(() => stage().props.onLostPointerCapture({ ...e, target: child }));
+  call(() => stage().props.onPointerUp({ ...e, target: e.currentTarget, clientX: 88 }));
+  assert.equal(active(), 1);
+});
+check('losing capture on the stage cancels the drag and the next swipe still works', () => {
+  seed();
+  const e = pointer();
+  const finish = { ...e, target: e.currentTarget, clientX: 88 };
+  call(() => stage().props.onPointerDown(e));
+  call(() => stage().props.onPointerMove(finish));
+  call(() => stage().props.onLostPointerCapture(finish));
+  call(() => stage().props.onPointerUp(finish));
+  assert.equal(active(), 0);
+  call(() => stage().props.onPointerDown(e));
+  call(() => stage().props.onPointerMove(finish));
+  call(() => stage().props.onPointerUp(finish));
+  assert.equal(active(), 1);
+});
 console.log(JSON.stringify({passed,real_network:0,db:0,ai:0}));
