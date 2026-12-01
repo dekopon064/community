@@ -55,7 +55,7 @@ export default function PcWorkerPanel({disabled=false,reviewRevision,onSuitabili
       <p className="text-sm leading-6 text-info-muted">선택한 수집원을 1회 수집합니다. 전체는 아래 순서대로 실행하며, 실패·응답 불명에서는 남은 수집을 중단합니다. 수집만으로 AI를 실행하지 않습니다.</p>
       <ul className="space-y-1 text-sm leading-6 text-info-muted">{workerCatalog.filter(row=>source==='all'||row.id===source).map(row=><li key={row.id}>{row.label}: {row.collectionHint}</li>)}</ul>
       {disabled&&<p className="text-sm text-info-status">편집·저장 중인 내용을 먼저 정리해 주세요.</p>}
-      <RunResult kind="collect"/>
+      <RunResult run={runs.collect}/>
     </section>
     <SuitabilityPanel locked={locked(view,disabled)} disabled={disabled || view.busy || view.sending || view.unknown} run={runs.suitability} reviewRevision={reviewRevision} aiRun={runs.ai} onMoved={onSuitabilityMoved}
       start={()=>run({source:"all",kind:"suitability",limit:"all"})}/>
@@ -77,7 +77,7 @@ export function PcAiRunPanel({disabled=false,onReviewCandidates}:{disabled?:bool
     <p className="text-sm leading-6 text-info-muted">개별 항목의 오류는 재시도 없이 실패로 저장한 뒤 다음 항목을 처리합니다. 개별 응답 불명은 보류 저장이 확인되면 다음 항목으로 넘어갑니다. 공통 장애나 처리·저장 결과를 확인할 수 없는 경우에는 전체 실행을 중단합니다.</p>
     {view.connection!=='ready'&&<p className="text-sm text-info-status">검토 관리 상단에서 PC를 먼저 연결해 주세요.</p>}
     {disabled&&<p className="text-sm text-info-status">편집·저장 중인 내용을 먼저 정리해 주세요.</p>}
-    {!awaiting&&<RunResult kind="ai" uncertain={uncertain}/>}
+    {!awaiting&&<RunResult run={runs.ai} uncertain={uncertain}/>}
   </section>;
 }
 function resultState(result:Pick<WorkerRun,"state"|"counts">){
@@ -86,9 +86,13 @@ function resultState(result:Pick<WorkerRun,"state"|"counts">){
 function Counts({counts}:{counts:Record<string,number>}){
   return <ul className="mt-2 flex flex-wrap gap-x-6 gap-y-2 text-sm text-info-body">{Object.entries(counts).map(([key,value])=>countText[key]&&<li key={key}>{countText[key]} {value}{key.endsWith('_sources')||key.startsWith('chunks_')?'개':['list_pages','snapshot_read_pages'].includes(key)?'페이지':['requests','request_count'].includes(key)?'회':'건'}</li>)}</ul>;
 }
-function RunResult({kind,uncertain=false}:{kind:WorkerCommand['kind'];uncertain?:boolean}){
-  const {runs}=useWorker(),run=runs[kind];if(!run)return null;
-  const counts=kind==='collect'&&run.sourceResults?.length?Object.fromEntries(Object.entries(run.counts).filter(([key])=>key.endsWith('_sources'))):run.counts;
+export function RunResult({run,uncertain=false}:{run?:WorkerRun;uncertain?:boolean}){
+  if(!run)return null;
+  const {kind,source}=run.command;
+  const showSavedTotal=source==='all' && run.state==='completed' &&
+    run.sourceResults?.every(row=>row.state==='completed' && row.counts.new_saved!==undefined);
+  const counts=kind==='collect'&&run.sourceResults?.length?Object.fromEntries(Object.entries(run.counts)
+    .filter(([key])=>key.endsWith('_sources') || (key==='new_saved' && showSavedTotal))):run.counts;
   return <section aria-label={`최근 ${kind==='collect'?'수집':'AI'} 실행 결과`} aria-live="polite" className="border-t border-info-rule pt-4">
     <h3 className="font-semibold">{kind==='ai'?'AI 실행 상세':run.command.source==='all'?'전체 수집원':workerSources[run.command.source]} · {uncertain?stateText.unknown:resultState(run)}</h3>
     {run.state==='auth_required'?<p className="mt-2 text-sm leading-6 text-info-status">기존 Pro 로그인 경로에서 인증을 확인해 주세요. 이 화면에서는 로그인을 자동으로 열거나 AI를 다시 호출하지 않습니다.</p>:<Counts counts={counts}/>}

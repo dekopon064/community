@@ -141,6 +141,59 @@ class ExistingWorkerTests(unittest.TestCase):
         self.assertEqual(calls,list(SOURCES));self.assertEqual(result['counts']['completed_sources'],len(SOURCES))
         self.assertEqual([r['source'] for r in result['sourceResults']],list(SOURCES));self.assertEqual(result['state'],'completed')
 
+    def test_full_collection_summary_survives_bridge_and_unknown_still_blocks(self):
+        reports = {
+            'seoul_reservation': dict(status='complete', scanned=900, target=300, existing_skipped=281,
+                invalid_id_count=0, status_excluded=300, audience_excluded=300, failed=0, new_saved=19,
+                review_waiting=15, ai_waiting=4, unprocessed=0, request_count=1),
+            'myseoul_program': dict(status='complete', requests=2, new_saved=1, summary=dict(
+                discovered=10, new=1, known=9, selected=1, processed=1, failed=0, pending_remaining=0,
+                list_pages=1, closed_skipped=0, carried_selected=0)),
+            'seoul_culture_portal': dict(status='complete', requests=10, discovered=8, selected=8,
+                ended_skipped=0, new_saved=0, existing_skipped=8, review_waiting=0, changes_recorded=0,
+                excluded=0, failed=0, processed_items=8, chunks_total=1, chunks_done=1, unprocessed=0),
+        }
+        cmd = {**COMMAND, 'source': 'all'}
+        for ambiguous in (False, True):
+            with self.subTest(ambiguous=ambiguous):
+                calls = []
+                def collect(source):
+                    calls.append(source)
+                    if ambiguous and source == 'myseoul_program':
+                        raise TimeoutError('fake lost storage acknowledgement')
+                    return reports[source]
+                control = PcWorkerControl(project=PROJECT, origin=ORIGIN, key=lambda: KEY,
+                                          execute=ExistingWorkers(PROJECT, collect=collect), clock=lambda: 1001)
+                token = control.connect(ticket(control))['token']
+                signed = ticket(control, 'run', cmd=cmd)
+                control.submit(token, signed)
+                control.wait()
+                status = control.status(token)
+                self.assertEqual(control.submit(token, signed), status)
+                result = status['run']
+                rows = result['sourceResults']
+                self.assertEqual([row['source'] for row in rows], calls)
+                self.assertEqual(status['busy'], ambiguous)
+                if ambiguous:
+                    self.assertEqual(calls, ['seoul_reservation', 'myseoul_program'])
+                    self.assertEqual(result['state'], 'unknown')
+                    self.assertEqual([r['state'] for r in rows], ['completed', 'unknown'])
+                    self.assertNotIn('new_saved', rows[1]['counts'])
+                    self.assertEqual(result['counts'], dict(selected_sources=3, completed_sources=1,
+                                                           unprocessed_sources=1, new_saved=19))
+                    with self.assertRaisesRegex(ControlError, 'worker_busy'):
+                        control.submit(token, ticket(control, 'run', cmd=cmd))
+                else:
+                    self.assertEqual(calls, list(reports))
+                    self.assertEqual(result['state'], 'completed')
+                    self.assertEqual(result['counts'], dict(selected_sources=3, completed_sources=3,
+                                                           unprocessed_sources=0, new_saved=20))
+                    for row in rows:
+                        fields = reports[row['source']].copy()
+                        del fields['status']
+                        fields.update(fields.pop('summary', {}))
+                        self.assertEqual(row['counts'], fields)
+
     def test_all_collection_stops_on_unknown_failed_or_incomplete_without_repeating(self):
         for status,state in [('state_unknown','unknown'),('failed','failed'),('incomplete','stopped')]:
             calls=[]

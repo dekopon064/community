@@ -109,6 +109,7 @@ class CollectionTests(unittest.TestCase):
                         return [{**result[0], "outcome": outcome}]
                     return result
                 result, _, _ = run({1: ListPage(1, 1, [item(1)], True)}, wrapped)
+                self.assertEqual(result["new_saved"], int(outcome == "new"))
                 self.assertEqual(result["summary"]["processed"], 1)
                 names = [n for n, _ in rpc.calls]
                 self.assertLess(names.index("observe_myseoul_program"), names.index("record_myseoul_detail_attempt"))
