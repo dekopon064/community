@@ -145,11 +145,13 @@ export default function HomeFeaturedCarousel({ items, locale }: { items: readonl
     }
   }
   function pointerUp(event: PointerEvent<HTMLDivElement>, cancelled = false) {
-    const g = gesture.current; gesture.current = null;
+    const g = gesture.current;
+    if (!g || g.id !== event.pointerId) return;
+    gesture.current = null;
     setDragging(false); setInteraction(value => value + 1);
     event.currentTarget.style.removeProperty('--home-drag');
     if (event.currentTarget.hasPointerCapture(event.pointerId)) event.currentTarget.releasePointerCapture(event.pointerId);
-    if (!cancelled && g?.axis === 'x' && Math.abs(event.clientX - g.x) >= 48) move(event.clientX < g.x ? 1 : -1);
+    if (!cancelled && g.axis === 'x' && Math.abs(event.clientX - g.x) >= 48) move(event.clientX < g.x ? 1 : -1);
   }
   function trapFocus(event: KeyboardEvent<HTMLDialogElement>) {
     if (event.key !== 'Tab') return;
@@ -189,7 +191,11 @@ export default function HomeFeaturedCarousel({ items, locale }: { items: readonl
     </div>}
     <div ref={stage} className={styles.stage} data-count={Math.min(items.length, 3)}
       onPointerDown={pointerDown} onPointerMove={pointerMove} onPointerUp={pointerUp}
-      onPointerCancel={event => pointerUp(event, true)} onLostPointerCapture={() => { gesture.current = null; setDragging(false); stage.current?.style.removeProperty('--home-drag'); }}
+      onPointerCancel={event => pointerUp(event, true)}
+      onLostPointerCapture={event => {
+        // A child's implicit touch capture is lost when the stage takes over the swipe.
+        if (event.target === event.currentTarget) pointerUp(event, true);
+      }}
       onDragStart={event => event.preventDefault()}
       onClickCapture={event => { if (suppressClick.current && event.detail !== 0) { event.preventDefault(); event.stopPropagation(); suppressClick.current = false; } }}>
       {items.length > 2 && <FeaturedPeek item={items[previous]} className={styles.previousPeek}
