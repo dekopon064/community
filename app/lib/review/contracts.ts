@@ -34,7 +34,7 @@ export type FestivalEvidence = {
   fields: {field:'venue'|'period'|'hours'|'audience'|'fee'; value:string}[];
 };
 export type FactsItem = BaseItem & {
-  collectionReview?: { festival?: FestivalEvidence; outcome: string; observedRevision: string; issues: {code:string;field:string;evidence:string[]}[]; matches: {id:string;title:string;source:string;kind:string}[] };
+  collectionReview?: { officialLinks?: string[]; festival?: FestivalEvidence; outcome: string; observedRevision: string; issues: {code:string;field:string;evidence:string[]}[]; matches: {id:string;title:string;source:string;kind:string}[] };
   filterInfo?: FilterInfo;
   kind: "facts"; facts: Facts; reasons: string[];
   editableFields?: (keyof Facts)[];

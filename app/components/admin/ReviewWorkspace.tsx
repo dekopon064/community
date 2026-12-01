@@ -33,7 +33,7 @@ import { canEditPublishedBody, publishedBodyCommand } from "@/app/lib/review/pub
 import { reviewDetailPath } from "@/app/lib/review/program-ui";
 import PublishedHomeColor from './PublishedHomeColor';
 import PublishedHomeFeatured from './PublishedHomeFeatured';
-import CulturePortalReview from './CulturePortalReview';
+import { PortalSourceLinks } from './CulturePortalReview';
 
 class RequestFailure extends Error {
   code: string; fields: Record<string, string>;
@@ -347,14 +347,14 @@ export default function ReviewWorkspace() {
           <header className="border-b border-info-rule pb-5">
             <p className="text-sm text-info-status">{statusText[item.status]}</p>
             <h2 ref={detailHeading} tabIndex={-1} className="mt-2 scroll-mt-36 break-keep text-2xl font-bold leading-snug">{item.kind === "facts" ? item.source.title : item.content.titleKo}</h2>
-            <p className="mt-3 text-sm leading-6 text-info-muted">{item.kind === "candidates" ? `${candidateSourceName(item.source.name)} · ${item.category ? categories[item.category] : "분류 확인 필요"}` : item.source.name}</p>
+            <p className="mt-3 text-sm leading-6 text-info-muted">{item.kind === "candidates" ? `${candidateSourceName(item.source.name)} · ${item.category ? categories[item.category] : "분류 확인 필요"}` : item.source.name === "seoul_culture_portal" ? "서울문화포털" : item.source.name}</p>
+            {item.kind==="facts" && item.collectionReview && <PortalSourceLinks url={item.source.url} review={item.collectionReview}/>}
           </header>
-          {item.kind==='facts'&&item.collectionReview&&<CulturePortalReview review={item.collectionReview}/>}
           {publishedMode&&item.kind==='candidates'&&item.status==='published'&&item.publishedId&&<PublishedHomeColor key={item.id+item.version} id={item.id} disabled={operationBusy||filterBlocked||classificationBlocked||aiBlocked||locationBusy||featuredBlocked||fieldsDirty||Boolean(note)||Boolean(confirmation)} onBlocked={setColorBlocked}/>}
           {publishedMode&&item.kind==='candidates'&&item.status==='published'&&item.publishedId&&<PublishedHomeFeatured key={'featured'+item.id+item.version} id={item.id} disabled={operationBusy||filterBlocked||classificationBlocked||aiBlocked||locationBusy||colorBlocked||fieldsDirty||Boolean(note)||Boolean(confirmation)} onBlocked={setFeaturedBlocked}/>}
-          {(!publishedMode&&(item.kind==='facts'||item.kind==='candidates'&&item.status==='published'))&&<ClassificationPanel festival={item.kind==='facts'?item.collectionReview?.festival:undefined} key={item.id+item.version} id={item.id} disabled={operationBusy||fieldsDirty||Boolean(confirmation)} onBlocked={setClassificationBlocked} onActive={setClassificationActive} onSaved={async()=>{const data=await call(`/api/admin/review/${item.kind}/${item.id}`);accept(data.item);setReload(n=>n+1);}}/>}
-          {item.kind==='facts'&&!classificationActive&&<FactsGuidance item={item}/>}
-          {item.kind === "candidates" ? <CandidateSource key={"source:"+item.id} source={item.source}/> : <details className="my-6 border-b border-info-rule pb-6">
+          {(!publishedMode&&(item.kind==='facts'||item.kind==='candidates'&&item.status==='published'))&&<ClassificationPanel portal={item.kind==='facts'&&item.collectionReview?{review:item.collectionReview,url:item.source.url,body:item.source.body}:undefined} festival={item.kind==='facts'?item.collectionReview?.festival:undefined} key={item.id+item.version} id={item.id} disabled={operationBusy||fieldsDirty||Boolean(confirmation)} onBlocked={setClassificationBlocked} onActive={setClassificationActive} onSaved={async()=>{const data=await call(`/api/admin/review/${item.kind}/${item.id}`);accept(data.item);setReload(n=>n+1);}}/>}
+          {item.kind==='facts'&&!classificationActive&&(!item.collectionReview||item.reasons.some(r=>!r.startsWith('portal_')))&&<FactsGuidance item={item.collectionReview?{...item,reasons:item.reasons.filter(r=>!r.startsWith('portal_'))}:item}/>}
+          {item.kind === "candidates" ? <CandidateSource key={"source:"+item.id} source={item.source}/> : !item.collectionReview && <details className="my-6 border-b border-info-rule pb-6">
             <summary className="min-h-11 cursor-pointer py-2 font-semibold">원문 확인</summary>
             {source ? <a href={source} target="_blank" rel="noopener noreferrer" className="inline-flex min-h-11 items-center underline underline-offset-4">공식 원문 열기 (새 창)</a> : <p className="mt-3 text-info-muted">원문 링크를 제공할 수 없습니다.</p>}
             <p className="mt-3 whitespace-pre-wrap break-words leading-7 text-info-body">{item.source.body || "저장된 원문 본문이 없습니다. 원문 링크에서 확인해 주세요."}</p>

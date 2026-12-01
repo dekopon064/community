@@ -120,6 +120,12 @@ try {
   await withSourceVariant({description:'전체 축제 기간: 2026-11-14 ~ 2026-11-30'}, {}, v=>assert.equal(v.periodConflict,true));
   await withSourceVariant({description:'전시 상시 운영. 세부 프로그램 기간: 2026-11-14 ~ 2026-11-14'}, {}, v=>assert.equal(v.periodConflict,false));
   await withSourceVariant({}, {issues:[{code:'portal_information_conflict',field:'period'}]}, v=>assert.equal(v.periodConflict,true));
+  const beforeLinks = await readDetail();
+  await apply('20261201101700_culture_portal_review_homepage.sql');
+  const afterLinks = await readDetail();
+  const { officialLinks, ...rest } = afterLinks.collectionReview;
+  assert.deepEqual(officialLinks, observation.p_event.official_links);
+  assert.deepEqual({...afterLinks,collectionReview:rest}, beforeLinks);
   assert.deepEqual((await queue()).items, before.items);
   const jobs = await query('select processing_stage, status from machimoa_review.processing_jobs where source_item_id=$1', [row.id]);
   assert.deepEqual(jobs, [{processing_stage: 'content_review', status: 'queued'}]);

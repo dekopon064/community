@@ -1,6 +1,8 @@
 'use client';
 import {useEffect,useRef,useState} from 'react';
 import type {ReactNode} from 'react';
+import CulturePortalReview from './CulturePortalReview';
+import type {PortalContext} from './CulturePortalReview';
 import {festivalDraft} from '@/app/lib/review/festivalDraft';
 import type {Category,Facts,CandidateContent,FestivalEvidence} from '@/app/lib/review/contracts';
 import {ReviewFailure} from '@/app/lib/review/contracts';
@@ -24,7 +26,7 @@ function initialDraft(item:ClassificationDetail) {
   const category = item.category || item.suggestedCategory;
   return !item.active&&category?classificationSelection(item,item.facts,item.filters,category):{facts:item.facts,filters:item.filters};
 }
-export default function ClassificationPanel({id,disabled,onBlocked,onActive,onSaved,reference,overview,sourceReasonLabel,compactReference=false,festival}:{festival?:FestivalEvidence;id:string;disabled:boolean;onBlocked:(v:boolean)=>void;onActive:(v:boolean)=>void;onSaved?:()=>Promise<void>;reference?:ReactNode;overview?:ReactNode;sourceReasonLabel?:(code:string)=>string;compactReference?:boolean}) {
+export default function ClassificationPanel({id,disabled,onBlocked,onActive,onSaved,reference,overview,sourceReasonLabel,compactReference=false,festival,portal}:{portal?:PortalContext;festival?:FestivalEvidence;id:string;disabled:boolean;onBlocked:(v:boolean)=>void;onActive:(v:boolean)=>void;onSaved?:()=>Promise<void>;reference?:ReactNode;overview?:ReactNode;sourceReasonLabel?:(code:string)=>string;compactReference?:boolean}) {
   const[item,setItem]=useState<ClassificationDetail|null>(null),[facts,setFacts]=useState<Facts|null>(null),[filters,setFilters]=useState<ContentFilters|null>(null);
   const[opened,setOpened]=useState(false),[busy,setBusy]=useState(false),[error,setError]=useState(''),[notice,setNotice]=useState(''),[note,setNote]=useState('');
   const[errors,setErrors]=useState<Record<string,string>>({}),[pending,setPending]=useState(false),[uncertain,setUncertain]=useState(false);
@@ -56,7 +58,7 @@ export default function ClassificationPanel({id,disabled,onBlocked,onActive,onSa
   const compactLayout = compactReference && !opened && !publicOpened
     ? "mt-6 mb-4 [&_[data-review-source-reference]]:mb-0 [&_[data-review-source-reference]]:border-b-0 [&_[data-review-source-reference]]:pb-0"
     : null;
-  if(!item||!facts)return <section className={compactLayout ?? "my-5"} aria-label="분류 변경">{error&&<p role="alert" className="text-info-status">{error}</p>}{overview}{reference}</section>;
+  if(!item||!facts)return <section className={compactLayout ?? "my-5"} aria-label="분류 변경">{error&&<p role="alert" className="text-info-status">{error}</p>}{overview}{reference}{portal&&<CulturePortalReview {...portal}/>}</section>;
   const mode=classificationMode(item,facts.category);
   // Resolve the participation mode before asking for eligibility: unknown mode
   // cannot be saved, but is not evidence of an online residence restriction.
@@ -65,6 +67,11 @@ export default function ClassificationPanel({id,disabled,onBlocked,onActive,onSa
   const editableFacts=(Object.keys(facts) as (keyof Facts)[]).filter(k=>k!=='category'&&(missing.includes(k)||editing.includes(k)||k==='regions'&&(missing.includes('scope')||editing.includes('scope'))||k==='deadlineOn'&&(missing.includes('deadlineKind')||editing.includes('deadlineKind')))&&!(facts.category==='program'&&['delivery','deadlineKind','deadlineOn'].includes(k))&&!(facts.category==='event'&&['eventStart','eventEnd'].includes(k)));
   const label=(k:string)=>k.startsWith('filter:')&&filters?reviewFilterLabel(filters,k.slice(7) as ReturnType<typeof classificationFields>[number]):factLabels[k as keyof Facts]??k;
   function jump(k:string){if(k==='category'){const select=region.current?.querySelector<HTMLSelectElement>('#classification-category');select?.focus();select?.scrollIntoView({block:'center'});return;}const node=region.current?.querySelector<HTMLElement>(k.startsWith('filter:')?`[data-filter-key="${k.slice(7)}"]`:`[id="classification-${k}"]`);if(!node){const details=region.current?.querySelector<HTMLDetailsElement>('[data-preserved-values]');if(details)details.open=true;openRow(k);return;}const optional=node.closest<HTMLDetailsElement>('[data-optional-review-input]');if(optional)optional.open=true;const control=node.matches('input,select,textarea')?node:node.querySelector<HTMLElement>('input,select,textarea,button');(control??node).focus();node.scrollIntoView({block:'center'});}
+  function portalInput(key:string) {
+    if(opened) jump(key);
+    else {setOpened(true);requestAnimationFrame(()=>jump(key));}
+  }
+  const portalLocked=disabled||busy||uncertain||rowEditing||publicOpened||!item.editable;
   const baseline=classificationSelection(item,item.facts,item.filters,facts.category);
   const originalMissing=classificationMissing(baseline.facts,baseline.filters);
   const initialFactNeeds=(key:keyof Facts)=>originalMissing.includes(key)||key==='regions'&&originalMissing.includes('scope')||key==='deadlineOn'&&originalMissing.includes('deadlineKind');
@@ -76,6 +83,16 @@ export default function ClassificationPanel({id,disabled,onBlocked,onActive,onSa
     <div className="flex flex-wrap gap-3"><button type="button" className={primaryButton} disabled={locked||rowEdit.pending} onClick={()=>{try{const invalid=region.current?.querySelector<HTMLElement>(`[data-classification-row="${key}"]`)?.querySelector<HTMLInputElement>('input:invalid,select:invalid');if(invalid){invalid.reportValidity();throw Error('invalid');}const next=rowEdit.filters?parseContentFilters(rowEdit.filters):null;setFacts(rowEdit.facts);setFilters(next);setEditing(keys=>[...new Set([...keys,key])]);closeRow(key);}catch{setRowEdit({...rowEdit,error:'선택값·지역·날짜 형식을 확인해 주세요. 입력은 유지합니다.'});}}}>초안에 적용</button><button type="button" className={secondaryButton} disabled={busy} onClick={()=>closeRow(key)}>취소</button></div><p className="text-sm text-info-muted">아직 저장하지 않습니다. 취소하면 이번 행의 편집만 취소합니다.</p>
   </div>;}
   return <section ref={region} className={compactLayout ?? "my-6 border-b border-info-rule pb-6"} aria-label="공통 카테고리 검토" aria-busy={busy} onClick={e=>{if((e.target as HTMLElement).closest('[data-classification-open]')&&!disabled&&!busy&&!rowEditing&&!publicOpened&&!uncertain&&item.editable){setOpened(true);requestAnimationFrame(()=>region.current?.querySelector<HTMLSelectElement>('#classification-category')?.focus());}}}>
+    {portal&&<>
+      <section aria-label="분류에 필요한 입력" className="mb-5"><h3 className="font-bold">분류에 필요한 입력</h3>
+        {missing.length ? <ul className="flex flex-wrap gap-x-4">{missing.map(k=><li key={k}><button type="button" className="min-h-11 underline underline-offset-4" disabled={portalLocked} onClick={()=>portalInput(k)}>{label(k)} 입력</button></li>)}</ul> : <p>현재 분류의 필수 입력이 채워졌습니다.</p>}
+      </section>
+      <CulturePortalReview {...portal} reasons={item.sourceReasons} fieldAction={field=>{
+        const key=field==='period'&&facts.category==='event'?'filter:schedule':
+          field==='venue'&&filters&&classificationFields(facts.category).includes('location')?'filter:location':null;
+        return key&&<button type="button" className="min-h-11 underline" disabled={portalLocked} onClick={()=>portalInput(key)}>{label(key)} {missing.includes(key)?'입력':'확인'}</button>;
+      }}/>
+    </>}
     <div className="flex flex-wrap items-center justify-between gap-3"><p className="font-semibold">카테고리: {item.category?categories[item.category]:item.suggestedCategory?'행사 (공식 축제 목록 기본값)':'분류 확인 필요'}</p><button type="button" className={secondaryButton} disabled={disabled||busy||publicOpened||rowEditing||!item.editable||opened&&dirty} onClick={()=>{setOpened(v=>!v);setError('');appliedAttempt.current=null;}}>{opened?'분류 변경 닫기':item.active?'분류·필수값 다시 확인':'분류 변경'}</button></div>
     {!item.editable&&<p className="mt-2 text-sm text-info-muted">처리 중이거나 제외된 항목입니다. 기존 처리 상태를 먼저 확인해 주세요.</p>}
     {item.active&&!opened&&<p className="mt-3 leading-7 text-info-body">{item.ready?'새 분류의 사실·필터 확인을 마쳤습니다. 후보 처리는 별도 실행입니다.':'새 분류에 남은 확인사항이 있습니다. 분류·필수값을 다시 확인해 주세요.'}</p>}
@@ -89,10 +106,10 @@ export default function ClassificationPanel({id,disabled,onBlocked,onActive,onSa
         setEditing(source&&restored?restored.editing:[]);setPending(false);setEditorKey(k=>k+1);
       }}><option value="" disabled>선택해 주세요</option>{classificationCategories.map(c=><option key={c} value={c}>{categories[c]}</option>)}</select></label>
       {source&&pending&&<p role="status">작성 중인 반복 일정으로 회차를 만든 뒤 분류를 전환할 수 있습니다.</p>}
-      <section className={reviewOverview} aria-label="재분류 확인사항"><h3 className="font-bold">이번에 확인할 사항 · {missing.length}개</h3><p className="mt-2 text-sm leading-6">{!facts.category?'카테고리를 선택하면 해당 분류에 부족한 입력을 표시합니다.':mode==='initial'?'미정 분류를 확정합니다. 기존 값은 보존하고 해당 분류에 부족한 항목만 확인합니다.':mode==='confirm'?'현재 분류를 유지합니다. 기존 값은 보존하고 누락된 항목만 확인합니다.':'기존 값은 유지하고 새 분류에 부족한 항목만 표시합니다. 신청 기간과 행사 일정은 서로 바꾸지 않습니다.'} 분류별 작성 중인 입력도 보존합니다.</p>
+      {!portal&&<section className={reviewOverview} aria-label="재분류 확인사항"><h3 className="font-bold">이번에 확인할 사항 · {missing.length}개</h3><p className="mt-2 text-sm leading-6">{!facts.category?'카테고리를 선택하면 해당 분류에 부족한 입력을 표시합니다.':mode==='initial'?'미정 분류를 확정합니다. 기존 값은 보존하고 해당 분류에 부족한 항목만 확인합니다.':mode==='confirm'?'현재 분류를 유지합니다. 기존 값은 보존하고 누락된 항목만 확인합니다.':'기존 값은 유지하고 새 분류에 부족한 항목만 표시합니다. 신청 기간과 행사 일정은 서로 바꾸지 않습니다.'} 분류별 작성 중인 입력도 보존합니다.</p>
         {missing.length?<ul className="mt-3 flex flex-wrap gap-x-4 gap-y-2">{missing.map(k=><li key={k}><button type="button" disabled={busy||uncertain||rowEditing} className="min-h-11 py-2 font-semibold underline underline-offset-4 disabled:opacity-45" onClick={()=>jump(k)}>{label(k)} · 확인 필요</button></li>)}</ul>:<p className="mt-3">필수 입력이 채워졌습니다. 원문과 대조한 뒤 저장해 주세요.</p>}
         {item.sourceReasons.length>0&&<p className="mt-3 text-sm leading-6">남은 사실 확인: {[...new Set(item.sourceReasons.map(r=>sourceReasonLabel?.(r)??reasonText(r).title))].join(' · ')}. 분류 선택만으로 확인 완료가 되지 않습니다.</p>}
-      </section>
+      </section>}
     </div>}
     {!opened&&overview}
     <div key="review-reference">{reference}</div>
