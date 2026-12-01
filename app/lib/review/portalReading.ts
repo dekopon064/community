@@ -1,0 +1,72 @@
+import type { FactsItem } from './contracts';
+import { sourceLink } from './presentation';
+
+export type PortalReview = NonNullable<FactsItem['collectionReview']>;
+export const fieldNames: Record<string,string> = {
+  scope:'문화·체험 범위', venue:'장소', period:'개최 기간', hours:'운영 시간',
+  audience:'참여 대상', fee:'비용', booking:'신청 방법', subprograms:'세부 프로그램',
+  poster_text:'포스터 안내', description:'상세 본문',
+};
+
+export function portalLinks(url:string, review:PortalReview) {
+  const original = sourceLink(url);
+  const homepages = [...new Set((review.officialLinks ?? []).map(sourceLink))]
+    .filter((link):link is string => Boolean(link && link !== original));
+  return {original,homepages};
+}
+
+// The collector stores labelled blocks in plain_text. Only lift complete,
+// recognized poster blocks. Unrecognized text always remains available.
+export function portalSource(review:PortalReview, body:string) {
+  const posters = new Set(review.issues.filter(i=>i.field==='poster_text').flatMap(i=>i.evidence).filter(Boolean));
+  const other = [];
+  for (const block of body.split(/\r?\n\r?\n(?=\[(?:기본 정보|상세 본문|이미지 대체텍스트 · 이미지 대조 필요)\] )/)) {
+    const alt = /^\[이미지 대체텍스트 · 이미지 대조 필요\] poster_text\r?\n([\s\S]+)$/.exec(block);
+    if (alt) posters.add(alt[1]);
+    else other.push(block);
+  }
+  return {posters:[...posters],body:other.join('\n\n')};
+}
+
+function excerpt(value:string, index=0, before=38, after=72) {
+  const start = Math.max(0,index-before), end = Math.min(value.length,index+after);
+  return (start?'…':'') + value.slice(start,end).trim() + (end<value.length?'…':'');
+}
+
+type Citation = {source:string;quote:string;poster?:number;full?:string};
+export function portalCitations(issue:PortalReview['issues'][number], posters:string[], review:PortalReview):Citation[] {
+  if (issue.field==='poster_text') return [];
+  if (issue.field==='scope') {
+    for (const [index,value] of posters.entries()) {
+      const activity = /(?:야외|실내|기획|작품)\s*(?:전시|공연)|전시(?:가|를)\s*(?:진행|관람)|체험\s*프로그램/.exec(value);
+      if (activity) return [{source:'포스터 대체문구',quote:excerpt(value,activity.index),poster:index}];
+    }
+  }
+  const citations:Citation[] = [];
+  const hours = issue.evidence.filter(v=>!posters.includes(v));
+  for (const value of new Set(issue.evidence)) {
+    const index = posters.indexOf(value);
+    if (index>=0) continue;
+    const structured = review.festival?.fields.some(f=>f.field===issue.field&&f.value===value);
+    const source = structured?'기본 정보':issue.field==='scope'&&value===review.festival?.category?'원문 분류':'수집 근거';
+    const quote = excerpt(value,0,0,135);
+    citations.push({source,quote,...(quote!==value?{full:value}:{})});
+  }
+  if (issue.field==='hours') {
+    // Pick a comparable excerpt; the stored conflict and all original values remain untouched.
+    const comparableQuotes:Citation[] = [];
+    for (const [index,value] of posters.entries()) {
+      if (!issue.evidence.includes(value)) continue;
+      const schedules = [...value.matchAll(/(?:[가-힣A-Za-z][가-힣A-Za-z· ]{0,24}\s+)?\d{1,2}\.\s*\d{1,2}\.?\s*\([월화수목금토일]\)\s*[~～–-]\s*\d{1,2}\.\s*\d{1,2}\.?\s*\(([월화수목금토일])\)\s*(\d{1,2}:\d{2})\s*[~～–-]\s*\d{1,2}:\d{2}/g)];
+      const comparable = schedules.filter(m=>hours.some(h=>[...h.matchAll(/(?:^|[\s,])([월화수목금토일])(?:요일)?\s+(\d{1,2}:\d{2})/g)].some(d=>d[1]===m[1]&&d[2]!==m[2])));
+      for(const match of comparable) comparableQuotes.push({source:'포스터 대체문구',quote:match[0].trim(),poster:index});
+    }
+    if(comparableQuotes.length) return [...citations,...comparableQuotes];
+  }
+  const indexed = posters.map((value,index)=>({value,index})).filter(p=>issue.evidence.includes(p.value));
+  for (const {value,index} of indexed) {
+    const pos = issue.field==='hours'?value.search(/\d{1,2}:\d{2}/):0;
+    if(pos>=0) citations.push({source:'포스터 대체문구',quote:excerpt(value,pos),poster:index});
+  }
+  return citations;
+}

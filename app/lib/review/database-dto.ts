@@ -50,7 +50,7 @@ export function databaseItem(data: unknown, kind: ReviewKind, id: string): Revie
             return {field:choice(f.field,['venue','period','hours','audience','fee'] as const),value:string(f.value)};
           })};
       }
-      collectionReview={...(festival?{festival}:{}),outcome:choice(r.outcome,['new_review','change_review','duplicate_skipped','scope_excluded']),observedRevision:string(r.observedRevision),
+      collectionReview={...(Array.isArray(r.officialLinks)?{officialLinks:strings(r.officialLinks)}:{}),...(festival?{festival}:{}),outcome:choice(r.outcome,['new_review','change_review','duplicate_skipped','scope_excluded']),observedRevision:string(r.observedRevision),
         issues:r.issues.map(value=>{const i=object(value);return{code:string(i.code),field:string(i.field),evidence:strings(i.evidence)};}),
         matches:r.matches.map(value=>{const m=object(value);if(!/^[a-f0-9-]{36}$/.test(string(m.id)))throw new ReviewFailure('unavailable');return{id:string(m.id),title:string(m.title),source:string(m.source),kind:choice(m.kind,['same_official_identity','possible_overlap'])};})};
     }

@@ -20,7 +20,7 @@ registerHooks({
   },
   load(url, context, next) {
     if (url.endsWith('.tsx')) return { format: 'module', shortCircuit: true,
-      source: ts.transpileModule(readFileSync(new URL(url), 'utf8'), { compilerOptions: { jsx: ts.JsxEmit.ReactJSX, module: ts.ModuleKind.ESNext } }).outputText };
+      source: ts.transpileModule(readFileSync(new URL(url), 'utf8'), { compilerOptions: { jsx: ts.JsxEmit.ReactJSX, module: ts.ModuleKind.ESNext, target: ts.ScriptTarget.ES2022 } }).outputText };
     return next(url, context);
   },
 });
@@ -29,7 +29,7 @@ const { databaseItem } = await import('../app/lib/review/database-dto.ts');
 const { DatabaseReviewStore } = await import('../app/lib/review/database-store.ts');
 const { reviewDetail } = await import('../app/lib/review/handlers.ts');
 const { AdminAccessError } = await import('../app/lib/auth/admin-policy.ts');
-const { default: Panel } = await import('../app/components/admin/CulturePortalReview.tsx');
+const { default: Panel, PortalSourceLinks } = await import('../app/components/admin/CulturePortalReview.tsx');
 const dto = JSON.parse(readFileSync(new URL('./fixtures/culture_portal/admin-synthetic.json', import.meta.url), 'utf8'));
 const calls = [];
 const store = new DatabaseReviewStore({ rpc: async (name, args) => {
@@ -81,6 +81,19 @@ for(const name of ['myseoul_program','seoul_reservation']){
   const other=databaseItem({...dto,source:{...dto.source,name},collectionReview},'facts',dto.id);
   check(!other.collectionReview,'No portal evidence on other providers');
 }
+// Header and evidence disclosures use exactly the safe destinations collected for this item.
+const links=(url,officialLinks)=>renderToStaticMarkup(React.createElement(PortalSourceLinks,{url,review:{...review,officialLinks}}));
+for(const targets of [[],[dto.source.url],['javascript:void(0)','https://user:pass@example.org']])
+  check(!links(dto.source.url,targets).includes('행사 홈페이지 열기'),'Omit unsafe, absent or duplicate homepage');
+check(!links('',[]).includes('<a '),'Missing source URL never creates a link');
+check((links(dto.source.url,['https://example.org','https://example.org/']).match(/행사 홈페이지 열기/g)??[]).length===1,'Distinct normalized homepage once');
+const absent=renderToStaticMarkup(React.createElement(Panel,{review:{...review,issues:[]},body:'보존된 원문'}));
+check(!absent.includes('포스터 대체문구 원문 보기')&&absent.includes('보존된 원문'),'No poster control without poster evidence');
+const long='현장 안내 내용 '.repeat(40)+'끝';
+const shared=renderToStaticMarkup(React.createElement(Panel,{review:{...review,issues:[
+  {code:'portal_missing_information',field:'venue',evidence:[long]},
+  {code:'portal_program_conditions',field:'subprograms',evidence:[long]}]}}));
+check(shared.split(long).length===2,'Shared long comparison text preserved in one disclosure');
 // A standalone local preview renders the PRODUCT component with SYNTHETIC DTO.
 // It is outside app routes, never a fixture fallback for product requests.
 if (process.argv.includes('--preview')) {
