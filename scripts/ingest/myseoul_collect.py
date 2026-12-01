@@ -59,6 +59,7 @@ def collect_myseoul(http, rpc: Callable[[str, dict[str, Any]], Any], *, read_pag
     if not run:
         raise RuntimeError("myseoul_run_response_invalid")
     store = MySeoulObservationAdapter(rpc)
+    new_saved = 0
     try:
         first = _read_page(read_page, http, 1)
         entries = list_entries(first, 1)
@@ -91,11 +92,13 @@ def collect_myseoul(http, rpc: Callable[[str, dict[str, Any]], Any], *, read_pag
                 if not isinstance(result, dict) or result.get("outcome") != "detail_failed":
                     raise RuntimeError("myseoul_attempt_response_invalid")
                 continue
-            store.observe(run, [record], None)
+            observation, = store.observe(run, [record], None)
             # Unknown writes are never replayed; a later run reconciles source_items.
             result = rpc("record_myseoul_detail_attempt", {"p_run_id": run, "p_key": key, "p_outcome": "processed"})
             if not isinstance(result, dict) or result.get("outcome") != "processed":
                 raise RuntimeError("myseoul_attempt_response_invalid")
+            if observation["outcome"] == "new":
+                new_saved += 1
     except Exception:
         try:
             rpc("finish_myseoul_list_collection", {"p_run_id": run, "p_requests": http.request_count, "p_failed": True})
@@ -109,4 +112,5 @@ def collect_myseoul(http, rpc: Callable[[str, dict[str, Any]], Any], *, read_pag
         raise RuntimeError("myseoul_finish_failed") from None
     if not isinstance(result, dict) or result.get("status") not in {"complete", "incomplete", "failed"}:
         raise RuntimeError("myseoul_finish_response_invalid")
-    return {"status": result["status"], "requests": http.request_count, "summary": result.get("summary")}
+    return {"status": result["status"], "requests": http.request_count, "new_saved": new_saved,
+            "summary": result.get("summary")}

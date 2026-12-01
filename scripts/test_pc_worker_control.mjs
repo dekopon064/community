@@ -4,8 +4,18 @@ import fs from 'node:fs';import ts from 'typescript';
 import {createHmac} from 'node:crypto';
 import http from 'node:http';import https from 'node:https';import net from 'node:net';
 const deny=()=>{throw Error('real_network_forbidden');};globalThis.fetch=http.request=http.get=https.request=https.get=net.Socket.prototype.connect=deny;
-registerHooks({resolve(specifier,context,next){try{return next(specifier,context);}catch(error){if(specifier.startsWith('.')&&!/\.[a-z]+$/i.test(specifier))return next(specifier+'.ts',context);throw error;}},
- load(url,context,next){if(url.startsWith('file:')&&url.endsWith('.json'))return{format:'module',source:'export default '+fs.readFileSync(new URL(url),'utf8'),shortCircuit:true};if(url.startsWith('file:')&&/\.tsx?$/.test(url))return{format:'module',source:ts.transpileModule(fs.readFileSync(new URL(url),'utf8'),{fileName:new URL(url).pathname,compilerOptions:{jsx:ts.JsxEmit.ReactJSX,module:ts.ModuleKind.ESNext,target:ts.ScriptTarget.ES2022}}).outputText,shortCircuit:true};return next(url,context);}});
+registerHooks({resolve(specifier,context,next){
+  if(specifier.startsWith('@/')) specifier=new URL('../'+specifier.slice(2),import.meta.url).href;
+  try{return next(specifier,context);}catch(error){
+    if(specifier.startsWith('.')||specifier.startsWith('file:')){
+      for(const ext of ['.ts','.tsx']){
+        const url=new URL(specifier+ext,context.parentURL);
+        if(fs.existsSync(url))return next(url.href,context);
+      }
+    }
+    throw error;
+  }},
+ load(url,context,next){if(url.endsWith('.module.css'))return{format:'module',source:'export default {}',shortCircuit:true};if(url.startsWith('file:')&&url.endsWith('.json'))return{format:'module',source:'export default '+fs.readFileSync(new URL(url),'utf8'),shortCircuit:true};if(url.startsWith('file:')&&/\.tsx?$/.test(url))return{format:'module',source:ts.transpileModule(fs.readFileSync(new URL(url),'utf8'),{fileName:new URL(url).pathname,compilerOptions:{jsx:ts.JsxEmit.ReactJSX,module:ts.ModuleKind.ESNext,target:ts.ScriptTarget.ES2022}}).outputText,shortCircuit:true};return next(url,context);}});
 const {workerGrantRequest}=await import('../app/lib/pc-worker/handler.ts');
 const {issueWorkerGrant}=await import('../app/lib/pc-worker/grants.ts');
 const {PcWorkerClient}=await import('../app/lib/pc-worker/client.ts');
@@ -94,6 +104,31 @@ await test('one catalog drives collection selection, all scope and matching PC v
  for(const row of workerCatalog){assert.equal(workerCommand({source:row.id,kind:'collect',limit:1}).source,row.id);assert.throws(()=>workerCommand({...cmd,source:row.id}));}
  assert.equal(workerCommand({...cmd,kind:'collect'}).source,'all');assert.throws(()=>workerHello({...hello,catalog:'older_catalog'}));
  assert.throws(()=>workerStatus({busy:false,run:{requestId:id(),command:cmd,state:'completed',code:'',counts:{},sourceResults:[{source:'unregistered',state:'completed',code:'',counts:{}}]}}));
+});
+await test('collection results render confirmed saves per source and never total an uncertain run',async()=>{
+ const {renderToStaticMarkup}=await import('react-dom/server');
+ const {createElement}=await import('react');
+ const {RunResult}=await import('../app/components/admin/PcWorkerPanel.tsx');
+ const rows=workerCatalog.map(({id:source},i)=>({source,state:'completed',code:'completed',counts:{new_saved:[19,1,0][i]}}));
+ const run={requestId:id(),command:{...cmd,kind:'collect'},state:'completed',code:'completed',
+   counts:{selected_sources:3,completed_sources:3,unprocessed_sources:0,new_saved:20},sourceResults:rows};
+ const render=(run)=>renderToStaticMarkup(createElement(RunResult,{run:workerStatus({busy:run.state==='unknown',run}).run}));
+ const html=render(run);
+ assert.ok(html.includes('전체 수집원 · 완료'));
+ assert.ok(html.includes('신규 저장 20건'));
+ for(const [i,{label}] of workerCatalog.entries())assert.ok(html.includes(label+' · 완료</p><ul') &&
+   html.slice(html.indexOf(label+' · 완료')).split('</ul>')[0].includes('신규 저장 '+[19,1,0][i]+'건'));
+ const unknown=render({...run,state:'unknown',code:'state_unknown',
+   counts:{selected_sources:3,completed_sources:1,unprocessed_sources:1,new_saved:19},
+   sourceResults:[rows[0],{...rows[1],state:'unknown',code:'state_unknown',counts:{}}]});
+ assert.ok(unknown.includes('전체 수집원 · 결과 확인 필요'));
+ assert.ok(unknown.includes('My서울+ · 결과 확인 필요'));
+ assert.ok(unknown.includes('미처리 수집원 1개'));
+ assert.equal(unknown.match(/신규 저장 19건/g)?.length,1);
+ assert.ok(!unknown.includes('서울문화포털 · 완료'));
+ const older=render({...run,counts:{...run.counts,new_saved:19},
+   sourceResults:[rows[0],{...rows[1],counts:{new:3,processed:1}},rows[2]]});
+ assert.equal(older.match(/신규 저장 19건/g)?.length,1);
 });
 await test('default browser fetch is called without the client object as its receiver',async()=>{
  const original=globalThis.fetch;let calls=0,view;

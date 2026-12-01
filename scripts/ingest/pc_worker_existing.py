@@ -90,7 +90,12 @@ class ExistingWorkers:
             try:result=outcome((self.collect or self._collect)(source))
             except Exception:result=dict(state='unknown',code='state_unknown',counts={})
             rows.append(dict(source=source,**result));counts['unprocessed_sources']-=1
-            for key,value in result['counts'].items():counts[key]=counts.get(key,0)+value
+            # Single-source callers retain their counters. In an all-source run,
+            # the detailed counters belong to the rows, not the shared summary.
+            if selected != 'all':
+                counts.update(result['counts'])
+            elif 'new_saved' in result['counts']:
+                counts['new_saved'] = counts.get('new_saved', 0) + result['counts']['new_saved']
             if result['state']=='completed':counts['completed_sources']+=1
             if result['state']!='completed':
                 return dict(state=result['state'],code=result['code'],counts=counts,sourceResults=rows)
