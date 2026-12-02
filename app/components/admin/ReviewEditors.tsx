@@ -8,6 +8,10 @@ import type { Facts, CandidateContent } from "@/app/lib/review/contracts";
 import { categories } from "@/app/lib/review/presentation";
 const FactContext = createContext<{editable: (keyof Facts)[];prefix:string;missing?:string[];saved?:Facts;current?:Facts;confirmed?:boolean} | null>(null);
 
+export const DraftEvidence = createContext<(field:string)=>ReactNode>(()=>null);
+export function ReviewFieldEvidence({field}:{field:string}) {
+  return useContext(DraftEvidence)(field);
+}
 export const fieldClass = "mt-2 block min-h-11 w-full rounded-lg border border-info-rule bg-info-surface px-3 py-2 text-base text-primary-text disabled:opacity-60";
 export const primaryButton = "inline-flex min-h-12 items-center justify-center rounded-xl bg-ink px-5 py-3 font-semibold text-canvas-white hover:opacity-85 disabled:cursor-not-allowed disabled:opacity-45";
 export const secondaryButton = "inline-flex min-h-12 items-center justify-center rounded-xl border border-info-rule px-5 py-3 font-semibold text-ink hover:bg-info-surface disabled:cursor-not-allowed disabled:opacity-45";
@@ -35,6 +39,7 @@ function Field({ name, label, help, error, children }: { name: string; label: st
     {context?.missing && <p className="mt-2 font-semibold leading-6">{needs?`${label} 값과 원문 근거를 확인해 주세요.`:context.confirmed&&!changed?"서버에서 확인한 저장값입니다.":"현재 입력값입니다. 저장 전 원문 근거를 확인해 주세요."}</p>}
     {help && <p id={`${id}-help`} className="mt-1 text-sm leading-6 text-info-muted">{help}</p>}
     {children}
+    {context?.prefix==="classification-"&&<ReviewFieldEvidence field={name}/>}
     {error && <p id={`${id}-error`} className="mt-2 text-sm text-info-status">{error}</p>}
   </div>;
 }

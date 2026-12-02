@@ -2,6 +2,7 @@
 import { createContext,useContext,useEffect,useRef,useState } from 'react';
 import type { ReactNode } from 'react';
 import {RunFailures} from './RunFailures';
+import {AdviceBatch} from './ReviewAssistance';
 import SuitabilityPanel from './SuitabilityPanel';
 import type {SuitabilityRow} from '@/app/lib/review/suitability';
 import {AiRunProgress} from './AiRunProgress';
@@ -23,7 +24,7 @@ const errorText:Record<string,string>={signed_out:'관리자 로그인 상태를
   result_unknown:'실행 결과를 확인하지 못했습니다. 다시 실행하지 않고 최신 상태만 조회합니다.',
   worker_unavailable:'PC 연결을 확인하지 못했습니다. 실행기와 브라우저의 로컬 네트워크 접근 허용 상태를 확인해 주세요.'};
 const initial:PcWorkerView={connection:'off',sending:false,busy:false,unknown:false,run:null,error:''};
-type Control={view:PcWorkerView;runs:Partial<Record<WorkerCommand['kind'],WorkerRun>>;connect:()=>void;refresh:()=>void;run:(command:WorkerCommand)=>void};
+type Control={view:PcWorkerView;runs:Partial<Record<WorkerCommand['kind'],WorkerRun>>;connect:()=>void;refresh:()=>void;run:(command:WorkerCommand,preparedId?:string)=>void};
 const WorkerContext=createContext<Control|null>(null);
 function useWorker(){const value=useContext(WorkerContext);if(!value)throw Error('pc_worker_context_required');return value;}
 export function PcWorkerProvider({children}:{children:ReactNode}){
@@ -34,10 +35,14 @@ export function PcWorkerProvider({children}:{children:ReactNode}){
     if(view.connection!=='ready'||view.run?.state!=='running'||view.unknown)return;
     const timer=setInterval(()=>void client.current?.refresh(),2000);return()=>clearInterval(timer);
   },[view.connection,view.run?.state,view.unknown]);
-  return <WorkerContext.Provider value={{view,runs,connect:()=>void client.current?.connect(),refresh:()=>void client.current?.refresh(),run:command=>void client.current?.run(command)}}>{children}</WorkerContext.Provider>;
+  useEffect(()=>{
+    if(view.run&&['fact_advice','ai'].includes(view.run.command.kind)&&view.run.state!=='running')
+      window.dispatchEvent(new Event('review-assistance-finished'));
+  },[view.run]);
+  return <WorkerContext.Provider value={{view,runs,connect:()=>void client.current?.connect(),refresh:()=>void client.current?.refresh(),run:(command,id)=>void client.current?.run(command,id)}}>{children}</WorkerContext.Provider>;
 }
 function locked(view:PcWorkerView,disabled:boolean){return disabled||view.sending||view.busy||view.unknown||view.connection!=='ready';}
-export default function PcWorkerPanel({disabled=false,reviewRevision,onSuitabilityMoved}:{disabled?:boolean;reviewRevision?:number;onSuitabilityMoved?:(rows:SuitabilityRow[])=>void}){
+export default function PcWorkerPanel({disabled=false,showFactAdvice=false,reviewRevision,onSuitabilityMoved}:{disabled?:boolean;showFactAdvice?:boolean;reviewRevision?:number;onSuitabilityMoved?:(rows:SuitabilityRow[])=>void}){
   const {view,runs,connect,refresh,run}=useWorker();const [source,setSource]=useState('all');
   return <div className="mb-6 border-y border-info-rule py-4">
     <section aria-label="PC 연결" className="space-y-3">
@@ -59,6 +64,8 @@ export default function PcWorkerPanel({disabled=false,reviewRevision,onSuitabili
     </section>
     <SuitabilityPanel locked={locked(view,disabled)} disabled={disabled || view.busy || view.sending || view.unknown} run={runs.suitability} reviewRevision={reviewRevision} aiRun={runs.ai} onMoved={onSuitabilityMoved}
       start={()=>run({source:"all",kind:"suitability",limit:"all"})}/>
+    {showFactAdvice&&<AdviceBatch locked={locked(view,disabled)} start={id=>run({source:'all',kind:'fact_advice',limit:'all'},id)}
+      status={runs.fact_advice?stateText[runs.fact_advice.state]+' · 제안 결과 '+(runs.fact_advice.counts.completed??0)+'건':undefined}/>}
   </div>;
 }
 export function PcAiRunPanel({disabled=false,onReviewCandidates}:{disabled?:boolean;onReviewCandidates:()=>void}){
@@ -73,7 +80,7 @@ export function PcAiRunPanel({disabled=false,onReviewCandidates}:{disabled?:bool
       <button type="button" className={primaryButton} disabled={locked(view,disabled)} onClick={()=>run({source:'all',kind:'ai',limit})}>AI 실행</button></div>
     <AiRunProgress run={awaiting ? undefined : runs.ai} awaiting={awaiting} uncertain={uncertain}
       disabled={disabled} onReviewCandidates={onReviewCandidates}/>
-    <p className="max-w-3xl text-sm leading-6 text-info-muted">선택한 건수까지 처리합니다. 숫자 선택은 대기 목록 첫 25건에서, 전체는 시작 시 확인한 실행 가능한 항목을 고정해 25건씩 처리합니다. 실행 중 새 항목은 추가하지 않습니다. 건별 요약·번역은 각각 최대 1회, 후보 생성까지만 진행합니다.</p>
+    <p className="max-w-3xl text-sm leading-6 text-info-muted">선택한 건수까지 처리합니다. 숫자 선택은 대기 목록 첫 25건에서, 전체는 시작 시 확인한 실행 가능한 항목을 고정해 25건씩 처리합니다. 실행 중 새 항목은 추가하지 않습니다. 건별 요약·번역은 각각 최대 1회, 비공개 후보를 저장한 뒤 품질 검수를 진행합니다.</p>
     <p className="text-sm leading-6 text-info-muted">개별 항목의 오류는 재시도 없이 실패로 저장한 뒤 다음 항목을 처리합니다. 개별 응답 불명은 보류 저장이 확인되면 다음 항목으로 넘어갑니다. 공통 장애나 처리·저장 결과를 확인할 수 없는 경우에는 전체 실행을 중단합니다.</p>
     {view.connection!=='ready'&&<p className="text-sm text-info-status">검토 관리 상단에서 PC를 먼저 연결해 주세요.</p>}
     {disabled&&<p className="text-sm text-info-status">편집·저장 중인 내용을 먼저 정리해 주세요.</p>}

@@ -44,6 +44,10 @@ class ExistingWorkers:
         self.project,self.collect,self.ai_context=project,collect,ai_context
         self.progress=progress or (lambda counts:None)
 
+    def fact_advice(self, request_id):
+        from ingest.review_assistance import run_facts
+        return run_facts(request_id,self._program_db(),self._plan_provider,self.progress)
+
     def suitability(self, request_id):
         from ingest.suitability import classify_run
         return classify_run(request_id, self._program_db, self._plan_provider, self.progress)
@@ -221,6 +225,8 @@ class ExistingWorkers:
         from ingest.ai_provider import close_provider_adapter
         provider=self._plan_provider()
         try:
-            return self._program_db(),provider,lambda:close_provider_adapter(provider)
+            db=self._program_db()
+            db.quality_provider=self._plan_provider
+            return db,provider,lambda:close_provider_adapter(provider)
         except Exception:
             close_provider_adapter(provider);raise

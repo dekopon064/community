@@ -292,7 +292,7 @@ def process_ready_targets(targets,counts,process_one,*,policy_for,after_each=Non
             diagnostic=getattr(result,'diagnostic',None)))
         stop = ('state_unknown' if unknown else
                 'retry_registered' if result.retried else
-                'common_failure' if result.failed else None)
+                'common_failure' if result.failed else getattr(result,'quality_stop',None))
         if (no_retry and failed == 1 and not result.retried and not unknown
                 and result.status == 'processed' and getattr(result,'failure_scope',None)=='item'
                 and confirmed):

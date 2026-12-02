@@ -335,6 +335,11 @@ def process_reclassified_job(adapter:ProgramAIAdapter,*,source_item_id:str,revis
         if not isinstance(result,dict) or result.get('outcome') not in {'inserted','duplicate'}:raise RpcAmbiguous()
         try:UUID(result['candidateId'])
         except (KeyError,TypeError,ValueError,AttributeError):raise RpcAmbiguous() from None
+        if no_retry:
+            from ingest.review_assistance import review_saved
+            stop=review_saved(adapter,result,c,output,metadata)
+            if stop:
+                return AiWorkerResult(status='processed',claimed=1,completed=1,quality_stop=stop)
         return AiWorkerResult(status='processed',claimed=1,completed=1)
     except Exception as exc:
         if queued_job_id is not None and c['source']=='myseoul_program':

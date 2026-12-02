@@ -81,6 +81,11 @@ def process_program_job(adapter: ProgramAIAdapter, *, source_item_id: str, revis
             UUID(result["candidateId"])
         except (KeyError, TypeError, ValueError, AttributeError):
             raise RpcAmbiguous() from None
+        if no_retry:
+            from ingest.review_assistance import review_saved
+            stop=review_saved(adapter,result,c,output,metadata)
+            if stop:
+                return AiWorkerResult(status='processed',claimed=1,completed=1,quality_stop=stop)
         return AiWorkerResult(status="processed", claimed=1, completed=1)
     except Exception as exc:
         stage = getattr(exc, "failure_stage", stage)
