@@ -39,8 +39,11 @@ class PlanCommonFailure(AiJobError):
 
 
 def plan_request(*, instructions, user, stage, model):
-    base_stage = 'translation' if stage in {'correction', 'review_correction', 'suitability'} else stage
+    base_stage = 'translation' if stage in {'correction', 'review_correction', 'suitability', 'fact_advice', 'candidate_quality'} else stage
     request = build_request(instructions=instructions, user=user, stage=base_stage)
+    if stage in ('fact_advice','candidate_quality'):
+        from ingest.review_assistance import schema
+        request['text']['format'].update(name='machimoa_'+stage, schema=schema(stage))
     if stage == 'suitability':
         from ingest.suitability import SCHEMA
         request['text']['format'].update(name='machimoa_suitability', schema=SCHEMA)
@@ -222,6 +225,16 @@ class ChatGPTPlanAdapter:
         content = validate_summary_payload(payload)
         self._summary_ready = True
         return content, 'success', self._session.model
+
+    def review_advice(self, stage, data):
+        import json
+        from ingest.review_assistance import FACT_PROMPT, QUALITY_PROMPT
+        instructions={'fact_advice':FACT_PROMPT,'candidate_quality':QUALITY_PROMPT}[stage]
+        if stage=='candidate_quality':
+            from ingest.review_assistance import BODY_EDITORIAL_RULES
+            instructions += '\n기존 본문의 편집 기준을 근거로 검수하되 결과는 지정된 검수 스키마로만 반환한다.\n' + BODY_EDITORIAL_RULES
+        self._reset_job()
+        return self._create(stage, json.dumps(data,ensure_ascii=False), instructions)
 
     def classify_suitability(self, policy, title, body):
         import json

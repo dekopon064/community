@@ -62,10 +62,10 @@ export class PcWorkerClient {
     catch(error){if(generation===this.generation)this.emit({error:this.errorCode(error),unknown:this.state.unknown||this.state.run?.state==='running'||!!this.pending});}
     finally{if(generation===this.generation)this.inFlight=false;}
   }
-  async run(raw:WorkerCommand){
+  async run(raw:WorkerCommand, preparedId?:string){
     if(!this.connection||this.inFlight||this.state.busy||this.state.unknown)return;
     const command=workerCommand(raw),connection=this.connection,generation=this.generation;
-    const requestId=this.uuid();let sent=false;this.inFlight=true;this.emit({sending:true,awaitingRun:command,error:''});
+    const requestId=preparedId??this.uuid();let sent=false;this.inFlight=true;this.emit({sending:true,awaitingRun:command,error:''});
     try{
       const ticket=await this.grant('run',connection.hello,requestId,command);
       if(generation!==this.generation)return;

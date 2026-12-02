@@ -7,6 +7,7 @@ import type { ContentFilters, FilterKey, FilterEndpoint, FilterField, FilterAppl
 import type { FilterInfo, CandidateFilterInfo } from '@/app/lib/review/content-filter-store';
 import { filterCommand, filterDetail } from '@/app/lib/review/content-filter-store';
 import { fieldClass, primaryButton, secondaryButton } from './ReviewEditors';
+import {ReviewFieldEvidence} from './ReviewEditors';
 import { categories } from '@/app/lib/review/presentation';
 
 import {filterValueLabel} from '@/app/lib/review/filter-display';
@@ -83,6 +84,7 @@ export function FilterInputs({data,fields,onChange,disabled,onPending,missing=fi
   const set=(key:FilterKey,value:ContentFilters[FilterKey])=>onChange({...data,[key]:value});
   const select=(key:'topic'|'delivery'|'audience'|'foreignerProgram'|'spaceKind',options:Record<string,string>)=><select aria-label={reviewFilterLabel(data,key)} className={fieldClass} disabled={disabled} value={data[key].status==='known'?data[key].value:''} onChange={e=>{const v=e.target.value?known(e.target.value):unknown;const next={...data,[key]:v};if(key==='delivery')next.location=e.target.value==='online'?na:data.location.status==='not_applicable'?unknown:data.location;if(key==='spaceKind')next.location=e.target.value==='news'?na:data.location.status==='not_applicable'?unknown:data.location;onChange(next as ContentFilters);}}><option value="" disabled>선택해 주세요</option>{Object.entries(options).map(([v,label])=><option key={v} value={v}>{label}</option>)}</select>;
   return <div className="space-y-6">{fields.map(key=><fieldset key={key} id={`${prefix}-filter-${key}`} data-filter-key={key} tabIndex={-1} disabled={disabled} className="scroll-mt-36 min-w-0"><legend className="sr-only">{reviewFilterLabel(data,key)}</legend><div className={missing.includes(key)?`mb-4 ${reviewAttention}`:"mb-2"}><div className="flex flex-wrap items-center gap-y-2 font-semibold">{reviewFilterLabel(data,key)} <ReviewStatus needed={missing.includes(key)} confirmed={confirmed.includes(key)} changed={Boolean(saved && JSON.stringify(saved[key])!==JSON.stringify(data[key]))}/></div>{missing.includes(key)&&<p className="mt-2 font-semibold leading-6">{data[key].status==='unknown'?`${reviewFilterLabel(data,key)} 값을 원문에서 확인하여 입력해 주세요.`:"기존 값과 원문 근거를 대조한 뒤 확인·저장해 주세요."}</p>}</div>
+    {prefix==='classification'&&<ReviewFieldEvidence field={'filter:'+key}/>}
     {key==='topic'&&select(key,data.category==='program'?programTopics:eventTopics)}
     {key==='delivery'&&select(key,{online:'온라인',onsite:'오프라인',mixed:'혼합'})}
     {key==='audience'&&<>{select(key,{children:'어린이 프로그램',other:'이외'})}<p className="mt-2 text-sm leading-6 text-info-muted">이외는 성인 전용 또는 연령 제한 없음을 뜻하지 않습니다.</p></>}

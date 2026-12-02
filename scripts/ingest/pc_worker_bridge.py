@@ -32,10 +32,10 @@ def identity(value):
 def command(value):
     if (not isinstance(value, dict) or set(value) != {'source','kind','limit'}
         or not isinstance(value['source'],str) or value['source'] not in {*SOURCES,'all'}
-        or not isinstance(value['kind'],str) or value['kind'] not in {'collect','ai','suitability'}
-        or value['kind']=='suitability' and (value['source']!='all' or value['limit']!='all')
+        or not isinstance(value['kind'],str) or value['kind'] not in {'collect','ai','suitability','fact_advice'}
+        or value['kind'] in ('suitability','fact_advice') and (value['source']!='all' or value['limit']!='all')
         or value['kind']=='ai' and value['source']!='all'
-        or not (value['kind'] in {'ai','suitability'} and value['limit']=='all') and
+        or not (value['kind'] in {'ai','suitability','fact_advice'} and value['limit']=='all') and
             (type(value['limit']) is not int or not 1<=value['limit']<=(1 if value['kind']=='collect' else 25))):
         raise ControlError('invalid_command',422)
     return dict(value)
@@ -159,7 +159,9 @@ class PcWorkerControl:
 
     def _execute(self,run):
         try:
-            if run['command']['kind']=='suitability':
+            if run['command']['kind']=='fact_advice':
+                result=self.execute.fact_advice(run['requestId'])
+            elif run['command']['kind']=='suitability':
                 result=self.execute.suitability(run['requestId'])
             else:
                 result=self.execute(dict(run['command']))

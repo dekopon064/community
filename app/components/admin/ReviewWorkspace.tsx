@@ -2,6 +2,7 @@
 
 import ProgramViewingEditor from './ProgramViewingEditor';
 import { sameViewing, type Viewing } from '../../lib/programOutings';
+import {CandidateQuality} from "./ReviewAssistance";
 import { CandidateSource, CandidateRegistration, CandidateFilterAlert, RegistrationLink } from './CandidateReviewContext';
 import { candidateSourceName } from '@/app/lib/review/candidate-display';
 import FilterReviewPanel from './FilterReviewPanel';
@@ -289,7 +290,7 @@ export default function ReviewWorkspace() {
   const source = item ? sourceLink(item.source.url) : null;
 
   return <PcWorkerProvider><div className="mt-8">
-    <PcWorkerPanel reviewRevision={reload} disabled={busy || dirty || Boolean(confirmation)} onSuitabilityMoved={suitabilityMoved} />
+    <PcWorkerPanel showFactAdvice={kind==='facts'} reviewRevision={reload} disabled={busy || dirty || Boolean(confirmation)} onSuitabilityMoved={suitabilityMoved} />
     <nav aria-label="검토 단계" className="flex flex-wrap gap-2 border-b border-info-rule pb-4">
       <Link href="/ko/admin/living" className={secondaryButton} aria-disabled={busy||dirty||Boolean(confirmation)} onClick={event=>{if(busy||dirty||confirmation)event.preventDefault();}}>생활 글 작성</Link>
       <button type="button" aria-current={kind === "facts" ? "page" : undefined} disabled={busy || dirty || Boolean(confirmation)} onClick={() => switchKind("facts")} className={kind === "facts" ? primaryButton : secondaryButton}>사람 사실 review</button>
@@ -359,6 +360,7 @@ export default function ReviewWorkspace() {
             {source ? <a href={source} target="_blank" rel="noopener noreferrer" className="inline-flex min-h-11 items-center underline underline-offset-4">공식 원문 열기 (새 창)</a> : <p className="mt-3 text-info-muted">원문 링크를 제공할 수 없습니다.</p>}
             <p className="mt-3 whitespace-pre-wrap break-words leading-7 text-info-body">{item.source.body || "저장된 원문 본문이 없습니다. 원문 링크에서 확인해 주세요."}</p>
           </details>}
+          {item.kind==='candidates'&&item.status==='pending'&&content&&['seoul_reservation','myseoul_program'].includes(item.source.name)&&<CandidateQuality key={'quality-'+item.id+item.version} id={item.id} version={item.version} content={content} saved={item.content} change={setContent} locked={locked}/>}
           {item.kind === "candidates" && Object.hasOwn(workerSources, item.source.name) && confirmation !== "publish" && <SeoulCandidateCorrection key={item.id + item.version} id={item.id} content={content ?? item.content} savedContent={item.content} onChange={setContent} disabled={locked} />}
           {item.kind === "candidates" && item.contentNotices && <CandidateContentNotices notices={item.contentNotices} />}
           {item.kind === "candidates" && item.programInfo && (item.programInfo.inputChanged && item.source.name !== "myseoul_program" || !publicChange && !publishedMode && !item.programInfo.canPublish) && <div role="status" className="mb-6 leading-7 text-info-status">

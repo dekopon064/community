@@ -1,0 +1,200 @@
+// Real admin workspace and review API handlers, synthetic records, isolated PC transport.
+import assert from 'node:assert/strict';
+import {readFile} from 'node:fs/promises';
+import {createServer} from 'node:http';
+import path from 'node:path';
+import {bundle,require,root} from './fixtures/review-workspace-bundle.mjs';
+import {sculptureFixture} from './fixtures/culture_portal/sculpture.mjs';
+const {assistanceRequest}=await import('../app/lib/review/assistance-handler.ts');
+const {DatabaseReviewStore}=await import('../app/lib/review/database-store.ts');
+const {reviewDetail,listReviews}=await import('../app/lib/review/handlers.ts');
+const {focusCandidates}=await import('./fixtures/candidate-review-focus.ts');
+const festival=sculptureFixture(JSON.parse(await readFile(new URL('./fixtures/culture_portal/admin-synthetic.json',import.meta.url))));
+const cls={id:festival.id,version:festival.version,revision:festival.revision,classificationVersion:0,category:'',facts:festival.facts,
+ active:false,editable:true,ready:false,note:'',filters:null,reasons:[],sourceReasons:festival.reasons};
+const target={id:festival.id,title:festival.source.title,source:festival.source.name};
+const raw={source:target.source,classification:cls,body:festival.source.body,portal:festival.collectionReview,version:'d'.repeat(64)};
+const workshop=focusCandidates()[1];workshop.version='a'.repeat(64);
+Object.assign(workshop.content,{titleKo:'[합성] 크리스마스 힐링 워크숍',summaryKo:'트리를 만듭니다.',summaryJa:'ツリーを作ります。',contentKo:'## 대상\n정원 20명. 모집 인원 20명.'});
+workshop.source.body='심리·정서 전문가 세미나와 트리 만들기. 정원 20명.';
+const quality=[
+ {kind:'fact',field:'summaryKo',section:'요약',before:workshop.content.summaryKo,after:'전문가 세미나에 참여하고 트리를 만듭니다.',quote:'심리·정서 전문가 세미나',reason:'세미나가 빠졌습니다.'},
+ {kind:'fact',field:'summaryJa',section:'要約',before:workshop.content.summaryJa,after:'専門家によるセミナーに参加し、ツリーを作ります。',quote:'심리·정서 전문가 세미나',reason:'세미나가 빠졌습니다.'},
+ {kind:'style',field:'contentKo',section:'대상',before:'정원 20명. 모집 인원 20명.',after:'정원 20명.',quote:'정원 20명',reason:'정원이 두 번 나옵니다.'}
+];
+let review=null,prepared=null,grant=null,run=null,started=0;
+const json=Response.json;
+const rpc={async rpc(name,args){
+ let data;
+ switch(name){
+ case 'assistance_targets':data=[target];break;
+ case 'assistance_fact_input':data=args.p_id===target.id?raw:null;break;
+ case 'assistance_read':data=args.p_kind==='quality'?{started:true,result:quality}:review;break;
+ case 'assistance_prepare':prepared=args;data=true;break;
+ case 'admin_review_list':{
+ const row=args.p_kind==='facts'?festival:workshop;
+ data=args.p_offset?[]:[{id:row.id,title:row.content?.titleKo||row.source.title,sourceName:row.source.name,status:row.status,reasons:row.reasons||[]}];break;}
+ case 'admin_review_detail':data=args.p_kind==='facts'?festival:workshop;break;
+ case 'admin_myseoul_candidate_notice_input':return {data:null,error:{message:'unavailable'}};
+ default:throw Error('UNEXPECTED WRITE OR READ '+name);
+ }
+ return {data,error:null};
+}};
+const deps={authorize:async()=>({userId:'synthetic-admin'}),client:()=>rpc,store:()=>new DatabaseReviewStore(rpc)};
+const catalog=JSON.parse(await readFile(path.join(root,'app/lib/pc-worker/sources.json')));
+const instance='22000000-0000-4000-8000-000000000002';
+const css=(await require('postcss')([require('@tailwindcss/postcss')({base:root})]).process(await readFile(path.join(root,'app/globals.css'),'utf8'),{from:path.join(root,'app/globals.css')})).css;
+const origin='http://127.0.0.1:4432';
+async function respond(u,method,body){
+ const url=new URL(u,origin),p=url.pathname;
+ const req=new Request(url,{method,headers:{origin,'Content-Type':'application/json'},...(method==='POST'?{body}:{})});
+ if(p==='/')return new Response('<!doctype html><html lang="ko"><meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1"><link href="/app.css" rel="stylesheet"><title>검토 보조 · 로컬 합성 자료</title><body><main class="mx-auto max-w-7xl p-4"><p>로컬 합성 자료 · 가짜 PC 연결</p><div id="root"></div></main><script src="/fixture.js"></script><script src="/bundle.js"></script></body></html>',{headers:{'content-type':'text/html; charset=utf-8'}});
+ if(p==='/fixture.js')return new Response("const originalFetch=window.fetch.bind(window);window.fetch=(u,init)=>originalFetch(typeof u==='string'?u.replace(/^http:\\/\\/127\\.0\\.0\\.1:14621\\//,'/fixture-pc/'):u,init);",{headers:{'content-type':'text/javascript'}});
+ if(p==='/bundle.js')return new Response(bundle,{headers:{'content-type':'text/javascript'}});
+ if(p==='/app.css')return new Response(css,{headers:{'content-type':'text/css'}});
+ if(p==='/api/admin/review-assistance')return assistanceRequest(req,deps);
+ if(p==='/api/admin/review-classification/'+festival.id)return json({item:cls});
+ if(p==='/api/admin/review')return listReviews(req,deps);
+ if(p==='/api/admin/review/facts/'+festival.id)return reviewDetail(req,'facts',festival.id,deps);
+ if(p==='/api/admin/review/candidates/'+workshop.id)return reviewDetail(req,'candidates',workshop.id,deps);
+ if(p==='/api/admin/suitability')return json({report:null});
+ if(p==='/api/admin/pc-worker'){grant=await req.json();return json({ticket:'local'});}
+ if(p==='/fixture-pc/hello')return json({instance,challenge:instance,schema:'machimoa-pc-worker-v3',project:'a'.repeat(20),catalog:catalog.map(r=>[r.id,r.collector,r.ai].join(':')).join('|')});
+ if(p==='/fixture-pc/connect')return json({instance,token:'x'.repeat(40)});
+ if(p==='/fixture-pc/status')return json({busy:false,run});
+ if(p==='/fixture-pc/run'){
+ assert.equal(grant.command.kind,'fact_advice');assert.equal(grant.requestId,prepared.p_run);
+ const input=prepared.p_items[0].input;assert.equal(input.category,'event');
+ const field=input.fields.find(f=>f.key==='filter:topic');assert.ok(field.choices.includes('culture_arts'));
+ const quote='초청 작가가 참여한 야외전시',where=Object.keys(input.sources).find(k=>input.sources[k].includes(quote));
+ assert.ok(where);
+ review={started:true,result:[{field:field.key,value:'culture_arts',where,quote,question:''}]};
+ started++;run={requestId:grant.requestId,command:grant.command,state:'completed',code:'completed',counts:{completed:1},sourceResults:[]};
+ return json({busy:false,run});}
+ return json({code:'not_found'},{status:404});
+}
+if(process.argv.includes('--preview')){
+ const server=createServer(async(req,res)=>{
+ try{const parts=[];for await(const part of req)parts.push(part);
+ const result=await respond(req.url,req.method,Buffer.concat(parts).toString());
+ res.setHeader('Content-Security-Policy',"default-src 'self'; connect-src 'self'; style-src 'self' 'unsafe-inline'; img-src 'self' data:; frame-ancestors 'none'");
+ res.writeHead(result.status,Object.fromEntries(result.headers)).end(Buffer.from(await result.arrayBuffer()));
+ }catch(e){console.error(e);res.writeHead(500).end();}
+ });
+ await new Promise(resolve=>server.listen(4432,'127.0.0.1',resolve));console.log(origin);
+ }else{
+ const {factPlan,applyFactOffers}=await import('../app/lib/review/assistance-facts.ts');
+ const {AdminAccessError}=await import('../app/lib/auth/admin-policy.ts');
+ const denied=await assistanceRequest(new Request(origin),{authorize:async()=>{throw new AdminAccessError('forbidden')},client:()=>{throw Error('unexpected database access')}});
+ assert.equal(denied.status,403);
+ assert.equal((await assistanceRequest(new Request(origin,{method:'POST',headers:{origin:'https://foreign.invalid'}}),deps)).status,403);
+ const facts={...cls.facts,category:'program',productType:'event_program',delivery:'offline'};
+ const saved={...cls,category:'program',facts};
+ const date=(v)=>({raw:v,value:v,precision:'day',status:'ok'});
+ for(const source of ['seoul_reservation','myseoul_program']){
+   const dates=['2026-11-23','2026-12-04'];
+   const periods=source==='seoul_reservation'?{RCPTBGNDT:date(dates[0]),RCPTENDDT:date(dates[1])}:
+     {application:[{status:'ok',raw:dates.join(' ~ '),origin:'header',label:'신청 기간',endpoints:dates.map(value=>({value,precision:'day'}))}]};
+   const packet={source,classification:saved,body:'교육장 주소: 서울특별시 양천구 목동로',observed:{periods}};
+   const plan=factPlan(festival.id,packet);
+   assert.equal(plan.fixed.find(r=>r.field==='filter:location').value,'서울 양천구');
+   const period=plan.fixed.find(r=>r.field==='filter:application');
+   assert.equal(JSON.parse(period.value).end.value,dates[1]);assert.ok(plan.sources[period.where].includes(period.quote));
+   const {emptyContentFilters}=await import('../app/lib/contentFilters.ts');
+   const unchanged=applyFactOffers({...facts,deadlineKind:'fixed',deadlineOn:'2026-12-07'},emptyContentFilters('program'),[period]);
+   assert.equal(unchanged.facts.deadlineOn,'2026-12-07');assert.equal(unchanged.filters.application.status,'unknown');
+   const altered=factPlan(festival.id,{...packet,body:'문의처 주소: 서울특별시 양천구 목동로',observed:{periods,conflicts:['application_period_conflict']}});
+   assert.equal(altered.fixed.length,0);
+ }
+ const checkSchedule = (source, body, expected, changes={}) => {
+   const dates=['2026-12-01','2026-12-31'];
+   const operation=source==='seoul_reservation'?{SVCOPNBGNDT:date(dates[0]),SVCOPNENDDT:date(dates[1])}:
+     {operation:[{status:'ok',raw:dates.join(' ~ '),origin:'header',label:'운영 기간',endpoints:dates.map(value=>({precision:'day',value}))}]};
+   const classification={...saved,category:'event',facts:{...facts,category:'event'}};
+   const packet={source,classification,body,observed:{periods:operation},...changes};
+   const plan=factPlan(festival.id,packet);
+   const field=plan.fields.find(f=>f.key==='filter:schedule');
+   const offer=plan.fixed.find(f=>f.field==='filter:schedule');
+   const actual=offer&&JSON.parse(offer.value);
+   assert.equal(actual?.kind,expected?.kind,body);
+   if(expected) {
+     assert.deepEqual(actual.occurrences.map(o=>o.start.value),expected.starts);
+     assert.ok(plan.sources[offer.where].includes(offer.quote));
+   } else if(field) {
+     assert.deepEqual(field.choices,[]);
+     if(packet.observed?.periods===operation) assert.match(field.question,/2026-12-01.*2026-12-31/);
+   }
+   return {actual,offer,plan,packet};
+ };
+ for(const source of ['seoul_reservation','myseoul_program']){
+   const daily=checkSchedule(source,'12월 1일~31일 매일 전시',{kind:'continuous',starts:['2026-12-01']});
+   assert.equal(daily.actual.occurrences[0].end.value,'2026-12-31');
+   const {emptyContentFilters}=await import('../app/lib/contentFilters.ts');
+   const empty=emptyContentFilters('event');
+   const edited={...daily.packet.classification.facts,eventStart:'2026-12-09'};
+   assert.equal(applyFactOffers(edited,empty,[daily.offer]).filters.schedule.status,'unknown');
+   const confirmed=applyFactOffers(daily.packet.classification.facts,empty,[daily.offer]);
+   const restored=checkSchedule(source,'전시 안내',null,{classification:{...daily.packet.classification,
+     facts:confirmed.facts,filters:confirmed.filters,active:true,classificationVersion:1}});
+   assert.ok(!restored.plan.fields.some(f=>f.key==='filter:schedule'));
+   checkSchedule(source,'12월 1일~31일 매일 전시',null,{classification:{...daily.packet.classification,
+     reasons:['source_fact_conflict:operation']}});
+   checkSchedule(source,'12월 1일~31일 매일 전시',{kind:'continuous',starts:['2026-12-01']},
+     {classification:{...daily.packet.classification,reasons:['application_period_conflict']}});
+   checkSchedule(source,'개최일: 12월 5일, 12일, 19일',{kind:'occurrences',starts:['2026-12-05','2026-12-12','2026-12-19']});
+   checkSchedule(source,'12월 중 토요일 운영',{kind:'occurrences',starts:['2026-12-05','2026-12-12','2026-12-19','2026-12-26']});
+   checkSchedule(source,'1회차: 12월 5일\n2회차: 12월 19일',{kind:'occurrences',starts:['2026-12-05','2026-12-19']});
+   checkSchedule(source,'전시 안내',null);
+   checkSchedule(source,'12월 1일부터 31일까지 매일 전시합니다.',{kind:'continuous',starts:['2026-12-01']});
+   checkSchedule(source,'개최일: 2026-12-05, 2027-01-12',null);
+   checkSchedule(source,'매일 전시\n진행 시간: 프로그램별 상이',null);
+   checkSchedule(source,'신청 기간: 12월 1일~31일 매일 접수',null);
+   checkSchedule(source,'12월 1일~31일 매일 전시\n단, 12월 25일 휴관',null);
+   checkSchedule(source,'12월 2일~31일 매일 전시',null);
+   checkSchedule(source,'신청 기간: 12월 1일~31일 매일 접수',null,{observed:{periods:{}}});
+ }
+ console.log('PASS fake Auth/origin, native fields and event schedules for both sources');
+ const {chromium}=require(process.env.PLAYWRIGHT_MODULE||'playwright');
+ const browser=await chromium.launch({executablePath:process.env.TEST_BROWSER_PATH,headless:true});
+ try{
+ for(const width of [1280,360]){
+ review=null;run=null;prepared=null;started=0;
+ const page=await browser.newPage({viewport:{width,height:900}});page.setDefaultTimeout(5500);
+ const browserErrors=[];page.on('pageerror',e=>browserErrors.push(e.message));page.on('console',m=>{if(m.text().includes('same key'))browserErrors.push(m.text());});
+ await page.route('**/*',async route=>{
+ const q=route.request();if(new URL(q.url()).origin!==origin)return route.abort();
+ const reply=await respond(q.url(),q.method(),q.postData());
+ return route.fulfill({status:reply.status,body:Buffer.from(await reply.arrayBuffer()),headers:Object.fromEntries(reply.headers)}).catch(()=>{});
+ });
+ await page.goto(origin);
+ const button=name=>page.getByRole('button',{name,exact:true});
+ await button('PC 연결').click();await page.getByText('PC 연결됨',{exact:true}).waitFor();
+ await button('미확인 사실 입력 제안').click();
+ await page.getByRole('region',{name:'미확인 사실 입력 제안'}).getByRole('checkbox').check();
+ await button('선택한 1건 입력 제안 실행').evaluate(el=>{el.click();el.click();});
+ await page.getByText(/제안 결과 1건/).waitFor();assert.equal(started,1);
+ await page.getByRole('complementary').getByText(festival.source.title,{exact:true}).click();
+ const advice=page.getByRole('region',{name:'필드별 입력 제안'});await advice.waitFor();
+ await advice.getByRole('button',{name:'대표 분야 입력란'}).click();
+ assert.equal(await page.locator('[data-filter-key="topic"]').evaluate(el=>el.contains(document.activeElement)),true);
+ const inline=page.getByRole('complementary',{name:'대표 분야 권장값'});await inline.getByText('권장값 · 문화·예술').waitFor();
+ await inline.getByRole('button',{name:'권장값 적용'}).click();
+ assert.equal(await page.locator('[data-filter-key="topic"] select').inputValue(),'culture_arts');
+ await page.goto(origin);await button('AI 결과 후보 검토').click();
+ await page.getByRole('complementary').getByText(workshop.content.titleKo,{exact:true}).click();
+ const qualityPanel=page.getByRole('region',{name:'후보 품질 검수'});
+ await qualityPanel.getByText('게시 전에 확인할 사실 차이').waitFor();
+ assert.deepEqual(await qualityPanel.getByRole('heading',{level:4}).allTextContents(),['게시 전에 확인할 사실 차이','선택 가능한 표현 개선']);
+ await qualityPanel.getByRole('button',{name:'해당 문장 편집'}).first().click();
+ assert.equal(await page.locator('#summaryKo').evaluate(n=>n===document.activeElement),true);
+ await qualityPanel.getByRole('button',{name:'수정안 초안에 적용'}).first().click();
+ assert.equal(await page.locator('#summaryKo').inputValue(),quality[0].after);
+ await page.locator('#summaryJa').fill('手入力の要約');
+ await page.waitForFunction(()=>Array.from(document.querySelectorAll('[aria-label="후보 품질 검수"] button')).filter(b=>b.textContent==='수정안 초안에 적용')[1]?.disabled);
+ await qualityPanel.getByRole('button',{name:'현재 문구 유지'}).last().click();
+ assert.equal(await page.locator('#summaryJa').inputValue(),'手入力の要約');
+ assert.equal(await page.evaluate(()=>document.documentElement.scrollWidth<=innerWidth),true);
+ assert.deepEqual(browserErrors,[]);await page.close();console.log('PASS '+width+'px: operator selection, single dispatch, source quote, draft only, sentence focus, stale edit, no overflow');
+ }
+ }finally{await browser.close();}
+}

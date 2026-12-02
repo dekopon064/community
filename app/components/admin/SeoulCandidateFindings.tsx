@@ -139,7 +139,7 @@ function ChangedText({ text, other }: { text: string; other: string }) {
   while (end < Math.min(text.length, other.length) - start && text[text.length - 1 - end] === other[other.length - 1 - end]) end++;
   return <>{text.slice(0, start)}<strong className="underline decoration-2 underline-offset-4">{text.slice(start, text.length - end)}</strong>{end ? text.slice(-end) : ''}</>;
 }
-function editAt(field: Field, excerpt: string | null) {
+export function editAt(field: keyof CandidateContent, excerpt: string | null) {
   const root = document.getElementById(field);
   if (!root) return;
   const editable = root instanceof HTMLTextAreaElement ? root : root.querySelector<HTMLTextAreaElement>('textarea');

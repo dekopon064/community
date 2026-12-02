@@ -46,6 +46,7 @@ class AiWorkerResult:
     retried: int = 0
     failed: int = 0
     state_unknown: int = 0
+    quality_stop: str | None = None
 
 
 def ai_dependencies_ready(
