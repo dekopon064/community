@@ -26,7 +26,7 @@ export function AdviceBatch({locked,start,status}:{locked:boolean;start:(id:stri
     catch{setMessage('대상을 조회하지 못했습니다.');}finally{sending.current=false;setBusy(false);}
   }
   async function begin(){
-    if(sending.current||locked||!targets||!selected.length)return;
+    if(sending.current||locked||!targets||!selected.length||selected.length>100)return;
     sending.current=true;setBusy(true);
     try{
       const run=crypto.randomUUID();
@@ -40,8 +40,17 @@ export function AdviceBatch({locked,start,status}:{locked:boolean;start:(id:stri
   return <section className="my-5 space-y-3 border-t pt-4" aria-label="미확인 사실 입력 제안">
     <button type="button" className={secondaryButton} disabled={busy} onClick={inspect}>미확인 사실 입력 제안</button>
     {targets&&<><p>적합성 점검을 거친 사람 사실 review 중 새 제안 대상 {targets.length}건. 검토를 계속할 글을 선택하세요.</p>
-      {targets.map(t=><label key={t.id} className="flex min-h-11 items-center gap-2"><input type="checkbox" disabled={busy} checked={selected.includes(t.id)} onChange={e=>select(ids=>e.target.checked?[...ids,t.id]:ids.filter(id=>id!==t.id))}/>{t.title} · {workerSources[t.source]}</label>)}
-      {targets.length>0&&<button type="button" className={secondaryButton} disabled={locked||busy||!selected.length||selected.length>100} onClick={begin}>선택한 {selected.length}건 입력 제안 실행</button>}</>}
+      {targets.length>0&&<div className="flex flex-wrap items-center gap-x-5 gap-y-2">
+        <label className="flex min-h-11 items-center gap-2 font-semibold">
+          <input type="checkbox" disabled={busy} checked={selected.length===targets.length}
+            ref={node=>{if(node)node.indeterminate=selected.length>0&&selected.length<targets.length;}}
+            onChange={e=>select(e.target.checked?targets.map(t=>t.id):[])}/>
+          새 제안 대상 전체 선택
+        </label>
+        <button type="button" className={secondaryButton} disabled={locked||busy||!selected.length||selected.length>100} onClick={begin}>선택한 {selected.length}건 입력 제안 실행</button>
+      </div>}
+      {selected.length>100&&<p role="status">한 번에 100건까지 실행할 수 있습니다. 일부 글의 선택을 해제해 주세요.</p>}
+      {targets.map(t=><label key={t.id} className="flex min-h-11 items-center gap-2"><input type="checkbox" disabled={busy} checked={selected.includes(t.id)} onChange={e=>select(ids=>e.target.checked?[...ids,t.id]:ids.filter(id=>id!==t.id))}/>{t.title} · {workerSources[t.source]}</label>)}</>}
     <p role="status">{message||status}</p>
   </section>;
 }
