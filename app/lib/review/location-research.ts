@@ -1,12 +1,16 @@
 import { districtChoices, provinceLabels, parseContentFilters } from '../contentFilters';
 import type { ContentFilters } from '../contentFilters';
 import { ReviewFailure } from './contracts';
+import { locationQuestion } from './location-venues';
 import { sourceLink, quoteLink, sourceRegionConflict } from './location-evidence';
 export { meetingPlaces } from './location-evidence';
 
 // Research never grants write authority. Imported proposals are operator input;
 // the server re-reads both review and filter preconditions before every save.
 export const locationResearchSchema = 'location-research-v1' as const;
+export const locationSources = {seoul_reservation:'서울 공공서비스예약',myseoul_program:'My서울+',seoul_culture_portal:'서울문화포털'} as const;
+export type LocationTarget = Pick<LocationSnapshot,'id'|'source'|'title'|'revision'|'version'|'factsToken'|'filterVersion'>;
+export type LocationListing = {total:number; targets:LocationTarget[]; questions:{id:string;source:string;title:string;question:string}[]};
 export const locationBatchLimit = 25;
 // Optional local diagnostic; public save API still uses invalid_input only.
 export class LocationValidationFailure extends ReviewFailure {
@@ -14,7 +18,7 @@ export class LocationValidationFailure extends ReviewFailure {
 }
 export type LocationSnapshot = {
   id: string; source: string; title: string; description: string;
-  revision: string; version: string; factsToken: string; factsVersion: number; filterVersion: number;
+  revision: string; version: string; factsToken: string; factsVersion: number | null; filterVersion: number;
 };
 export type LocationEvidence = { place: string; url: string; excerpt: string; province: keyof typeof provinceLabels; district: string };
 export type LocationProposal = {
@@ -43,9 +47,9 @@ export function locationSnapshot(v: unknown): LocationSnapshot {
   const o = object(v);
   exact(o, ['id','source','title','description','revision','version','factsToken','factsVersion','filterVersion']);
   if (!locationId(o.id) || !hash(o.revision) || !hash(o.version) || !hash(o.factsToken) ||
-      !Number.isSafeInteger(o.factsVersion) || Number(o.factsVersion) < 1 || !Number.isSafeInteger(o.filterVersion) || Number(o.filterVersion) < 1) throw new ReviewFailure('invalid_input');
+      (!(o.source === "seoul_culture_portal" && o.factsVersion === null) && (!Number.isSafeInteger(o.factsVersion) || Number(o.factsVersion) < 1)) || !Number.isSafeInteger(o.filterVersion) || Number(o.filterVersion) < 1) throw new ReviewFailure('invalid_input');
   return { id:o.id, source:text(o.source,80), title:text(o.title,500), description:text(o.description,60000),
-    revision:o.revision, version:o.version, factsToken:o.factsToken, factsVersion:Number(o.factsVersion), filterVersion:Number(o.filterVersion) };
+    revision:o.revision, version:o.version, factsToken:o.factsToken, factsVersion:o.factsVersion === null ? null : Number(o.factsVersion), filterVersion:Number(o.filterVersion) };
 }
 export function officialLocationUrl(v: unknown): string {
   const raw = text(v,2048);
@@ -53,7 +57,7 @@ export function officialLocationUrl(v: unknown): string {
   // Government hosts are an initial supported authority set, not proof that
   // arbitrary text on that host verifies a venue. Matching evidence is required.
   if (u.protocol !== 'https:' || u.username || u.password || u.port || !/^[a-z0-9.-]+\.go\.kr$/.test(u.hostname) ||
-      /(?:token|secret|api[_-]?key|authorization|password|code)=/i.test(u.search) || raw.includes('\\')) throw new ReviewFailure('invalid_input');
+      [...u.searchParams.keys()].some(key=>/(?:token|secret|api[_-]?key|authorization|password)|^code$/i.test(key)) || raw.includes('\\')) throw new ReviewFailure('invalid_input');
   return raw;
 }
 export function locationReport(v: unknown): LocationReport {
@@ -71,6 +75,7 @@ export function locationReport(v: unknown): LocationReport {
       const checks:[boolean,string][]=[
         [Object.hasOwn(districtChoices,province)&&Boolean(districtChoices[province]?.includes(district)),'proposal_region_invalid'],
         [sourceLinked,sourceRole==='meeting_multiple'?'proposal_meeting_mismatch':sourceRole==='meeting_not_explicit'?'proposal_meeting_not_explicit':'proposal_place_not_in_description'],
+        [!locationQuestion(snapshot.description,snapshot.source,snapshot.title),'proposal_venue_not_unique'],
         [!sourceRegionConflict(snapshot.description,place,provinceLabels[province],district),'proposal_source_region_conflict'],
         [quoteLink(place,excerpt,provinceLabels[province],district),'proposal_place_not_in_quote'],
         [excerpt.includes(district),'proposal_district_not_in_quote'],

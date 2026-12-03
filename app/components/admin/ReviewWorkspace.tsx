@@ -173,16 +173,20 @@ export default function ReviewWorkspace() {
     setImageSelection(next.kind === "candidates" && next.image ? { mode: next.image.mode, url: next.image.url } : null);
     setNote(""); setChangeNote(""); setConfirmation(null); setErrors({});
   }
-  async function select(id: string) {
+  async function select(id: string, source?: string) {
     if (busy || dirty || confirmation || kind === "ai" || kind === "trash") return;
-    const entry = list.find(row => row.id === id);
+    const sourceName = source ?? list.find(row => row.id === id)?.sourceName;
     silentSave.current = false; completedAction.current = null; uncertainAction.current = null; setNextIndex(null);
     setError(""); setNotice(""); setItem(null);
-    if (kind === "facts" && entry?.sourceName === "myseoul_program") { setProgramId(null); setMyseoulId(id); return; }
+    if (kind === "facts" && sourceName === "myseoul_program") { setProgramId(null); setMyseoulId(id); return; }
     setMyseoulId(null);
-    if (kind === "facts" && entry?.sourceName === "seoul_reservation") { setProgramId(id); return; }
+    if (kind === "facts" && sourceName === "seoul_reservation") { setProgramId(id); return; }
     setProgramId(null); setBusy(true);
-    try { const data = await call(reviewDetailPath(detailKind, id, entry?.sourceName ?? "") + detailQuery); accept(data.item); }
+    try {
+      const data = await call(reviewDetailPath(detailKind, id, sourceName ?? "") + detailQuery);
+      if (source && (data.item?.id !== id || data.item?.source?.name !== source)) throw new RequestFailure("unavailable");
+      accept(data.item);
+    }
     catch (e) { setError(e instanceof RequestFailure ? e.code : "unavailable"); }
     finally { setBusy(false); }
   }
@@ -321,7 +325,7 @@ export default function ReviewWorkspace() {
       </div>
     </div>}
     {notice && <p ref={resultMessage} tabIndex={-1} role="status" className="my-5 scroll-mt-36 border-y border-info-rule py-4 leading-7 text-info-body">{notice}</p>}
-    {kind==='facts'&&!loading&&<LocationResearchPanel items={list} disabled={operationBusy||filterBlocked||classificationBlocked||aiBlocked||dirty||Boolean(confirmation)} onBusy={setLocationBusy} onSaved={()=>{setProgramId(null);setMyseoulId(null);setItem(null);setReload(n=>n+1);}}/>}
+    {kind==='facts'&&<LocationResearchPanel refreshKey={String(reload)+'/'+String(factsTotal)} disabled={loading||operationBusy||filterBlocked||classificationBlocked||aiBlocked||dirty||Boolean(confirmation)} onOpenReview={select} onBusy={setLocationBusy} onSaved={()=>{setProgramId(null);setMyseoulId(null);setItem(null);setReload(n=>n+1);}}/>}
     {!loading && <div className="grid gap-8 lg:grid-cols-[17rem_minmax(0,1fr)]">
       <aside aria-label="검토 목록" className="min-w-0">
         <h2 className="mb-3 text-lg font-bold">{kind === "facts" ? "사실 확인 항목" : publishedMode ? "게시된 글" : "결과 후보"}
@@ -342,7 +346,7 @@ export default function ReviewWorkspace() {
           <button className={secondaryButton} disabled={busy || (kind === "candidates" && candidateTotal === null) || dirty || Boolean(confirmation) || !hasMore} onClick={() => { setOffset((n) => n + 25); setItem(null); setProgramId(null); setMyseoulId(null); setLoading(true); }}>다음 목록</button>
         </div>
       </aside>
-      <section aria-label="선택한 항목 검토" aria-busy={busy} className="min-w-0">
+      <section inert={locationBusy} aria-label="선택한 항목 검토" aria-busy={busy} className="min-w-0">
         {kind === "candidates" && nextIndex !== null && !item && candidateTotal !== null && list.length > 0 && <button type="button" className={primaryButton} disabled={busy || dirty} onClick={() => select(list[Math.min(nextIndex, list.length - 1)].id)}>다음 후보 검토</button>}
         {myseoulId ? <MySeoulReviewPanel key={myseoulId} id={myseoulId} onBlocked={setProgramBlocked} onResult={programResult}/> : programId ? <ProgramReviewPanel key={programId} id={programId} onBlocked={setProgramBlocked} onResult={programResult}/> : !item ? <p className="py-6 leading-7 text-info-muted">{busy ? "항목을 불러오는 중입니다." : "목록에서 항목을 선택하면 원문과 검토할 내용을 확인할 수 있습니다."}</p> : <>
           <header className="border-b border-info-rule pb-5">
