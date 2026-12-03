@@ -16,7 +16,7 @@ let states=[],refs=[],cursor=0,refCursor=0;
 const fakeReact={...React,useState(initial){const i=cursor++;if(!(i in states))states[i]=typeof initial==='function'?initial():initial;return [states[i],v=>{states[i]=typeof v==='function'?v(states[i]):v;}];},useRef(initial){return refs[refCursor++]??={current:initial};},useEffect(){}};
 function load(name){const file=path.resolve(root,name);if(cache.has(file))return cache.get(file);const exports={};cache.set(file,exports);
  const code=ts.transpileModule(fs.readFileSync(file,'utf8'),{compilerOptions:{module:ts.ModuleKind.CommonJS,jsx:ts.JsxEmit.ReactJSX,target:ts.ScriptTarget.ES2022}}).outputText;
- new Function('require','exports',code)(s=>{if(s==='react')return fakeReact;
+ new Function('require','exports',code)(s=>{if(s==='react')return fakeReact;if(s.endsWith('.css'))return {};
   if(s.startsWith('@/')||s.startsWith('.')){const p=s.startsWith('@/')?path.join(root,s.slice(2)):path.resolve(path.dirname(file),s);for(const x of ['.ts','.tsx',''])if(fs.existsSync(p+x))return load(path.relative(root,p+x));}return require(s);},exports);return exports;}
 const core=load('app/lib/review/location-research.ts'),worker=load('app/lib/review/location-research-worker.ts');
 const {locationResearchRequest}=load('app/lib/review/location-research-handler.ts');
@@ -24,7 +24,7 @@ const {ContentFilterStore}=load('app/lib/review/content-filter-store.ts');
 const {ProgramReviewStore}=load('app/lib/review/program-store.ts');
 const {AdminAccessError}=load('app/lib/auth/admin-policy.ts');
 const {ReviewFailure}=load('app/lib/review/contracts.ts');
-const {default:Panel}=load('app/components/admin/LocationResearchPanel.tsx');
+
 let checks=0;const eq=(a,b)=>{assert.deepEqual(a,b);checks++;},ok=v=>{assert.ok(v);checks++;};
 const seed=JSON.parse(execFileSync(process.env.MACHIMOA_TEST_PYTHON,['-X','utf8','-c','import json;from test_seoul_review_connections import ui_detail;print(json.dumps(ui_detail(),ensure_ascii=False))'],{cwd:path.join(root,'scripts'),encoding:'utf8'}));
 const actor='00000000-0000-4000-8000-000000000001',batchId='00000000-0000-4000-8000-000000000002';
@@ -50,6 +50,7 @@ function rpc(){return {async rpc(name,args){
  return {data:structuredClone(next),error:null};
  }};}
 const deps=()=>({authorize:async()=>{if(authError)throw new AdminAccessError(authError);return {userId:actor};},
+ page:async offset=>[...rows.values()].map(d=>({id:d.id,title:d.source.title,sourceName:d.source.name})).slice(offset,offset+25),
  review:async(id,source)=>{const d=await new ProgramReviewStore(rpc()).get(id);if(d.source.name!==source)throw new ReviewFailure('invalid_input');return {...d,factsVersion:Number(d.factsVersion)};},filters:()=>new ContentFilterStore(rpc()),allowSynthetic:true,now:()=>new Date('2026-01-01T00:00:00Z')});
 const post=(body,options={})=>new Request('https://example.test/api/admin/location-research',{method:'POST',headers:{origin:'https://example.test','content-type':'application/json',...options.headers},body:JSON.stringify(body)});
 async function prepare(){const r=await locationResearchRequest(post({action:'prepare',source:'seoul_reservation',ids}),deps());eq(r.status,200);ok(r.headers.get('cache-control').includes('no-store'));return r.json();}
@@ -151,21 +152,22 @@ eq(calls.length,0);eq((await (await apply(linkedReport,[ids[0]])).json()).result
 eq(rows.get(ids[0]).facts,linkedBefore.facts);eq(rows.get(ids[0]).observedFacts,linkedBefore.observedFacts);eq(rows.get(ids[0]).source,linkedBefore.source);eq(rows.get(ids[0]).history.slice(0,-1),linkedBefore.history);
 eq(filterRows.get(ids[1]).data.location.status,'unknown');
 
-// Actual React panel import -> select -> one handler -> fake authenticated RPC.
-const nodes=t=>[t,...React.Children.toArray(t?.props?.children).flatMap(c=>typeof c==='object'?nodes(c):[])];
-const labelText=t=>[typeof t==='string'?t:'',...React.Children.toArray(t?.props?.children).flatMap(labelText)].join('');
-let disabled=false;
-function render(){cursor=0;refCursor=0;return Panel({items:[...rows].map(([id,d])=>({id,title:d.source.title,sourceName:d.source.name,status:'open',reasons:[]})),disabled,onBusy(){},onSaved(){saved++;}});}
-const fileInput=()=>nodes(render()).find(x=>x?.type==='input'&&x.props.type==='file');
-const importReport=async p=>{await fileInput().props.onChange({target:{files:[{size:JSON.stringify(p).length,text:async()=>JSON.stringify(p)}]},currentTarget:{value:'x'}});await new Promise(r=>setTimeout(r,0));};
-const applyButton=()=>nodes(render()).find(x=>x?.type==='button'&&labelText(x).includes('개최지역 저장'));
-const proposalBoxes=()=>nodes(render()).filter(x=>x?.type==='label'&&labelText(x).includes('제안 반영')).map(x=>nodes(x).find(y=>y?.type==='input'));
-globalThis.fetch=async(url,opts)=>{eq(url,'/api/admin/location-research');eq(opts.cache,'no-store');eq(opts.credentials,'same-origin');requests.push(JSON.parse(opts.body));return locationResearchRequest(post(JSON.parse(opts.body)),deps());};
-reset();const uiReport=await report();await importReport(uiReport);eq(proposalBoxes().length,3);eq(applyButton().props.disabled,true);eq(calls.length,0);
-proposalBoxes()[0].props.onChange({target:{checked:true}});eq(applyButton().props.disabled,false);
-await Promise.all([applyButton().props.onClick(),applyButton().props.onClick()]);await new Promise(r=>setTimeout(r,0));eq(requests.length,1);eq(calls.length,1);eq(saved,1);eq(requests[0].ids,[ids[0]]);eq(applyButton().props.disabled,true);
-eq(proposalBoxes()[0].props.disabled,true);eq(proposalBoxes()[1].props.disabled,false);
-proposalBoxes()[1].props.onChange({target:{checked:true}});await applyButton().props.onClick();await new Promise(r=>setTimeout(r,0));eq(requests.length,2);eq(calls.length,2);eq(requests[1].ids,[ids[1]]);
-reset();const p2=await report();await importReport(p2);disabled=true;eq(applyButton().props.disabled,true);await applyButton().props.onClick();eq(calls.length,0);disabled=false;
-reset();await importReport(await report());proposalBoxes()[0].props.onChange({target:{checked:true}});globalThis.fetch=async()=>{throw Error('response unknown');};await applyButton().props.onClick();await new Promise(r=>setTimeout(r,0));eq(applyButton().props.disabled,true);eq(calls.length,0);
-console.log(JSON.stringify({checks,result:'passed',fakeResearchAuthRpc:true,actualPanel:true,actualAi:0,operatingDb:0,approval:0,publication:0}));
+// The full panel is driven in test_location_research_workspace.mjs at desktop and 360px.
+const {investigateLocation}=load('app/lib/review/location-inline.ts');
+const snap=valid.items[0].snapshot;
+const info={source:{url:evidence.url,body:'집결지: '+evidence.excerpt}};
+let reads=0;
+const read=async()=>{reads++;return evidence.excerpt;};
+const local=await investigateLocation(snap,info,read);
+eq(local.status,'suggested');eq(local.origin,'보존 원문');eq(reads,0);
+info.source.body='공식 집결지는 '+evidence.place;
+eq((await investigateLocation(snap,info,read)).origin,'공식 상세 페이지');eq(reads,1);
+eq((await investigateLocation(snap,info,async()=> '문의처: '+evidence.excerpt)).status,'no_evidence');
+eq((await investigateLocation(snap,info,async()=> evidence.excerpt+'\n'+evidence.excerpt.replace('강동구','종로구'))).status,'ambiguous');
+eq((await investigateLocation(snap,info,async()=>{throw Error();})).status,'error');
+const links={...info,officialLinks:['https://parks.seoul.go.kr/venue']};
+eq((await investigateLocation(snap,links,async url=>url.endsWith('/venue')?evidence.excerpt:'안내')).origin,'행사 홈페이지');
+const readPage=load('app/lib/review/location-official-page.ts').readOfficialPage;
+globalThis.fetch=async()=>new Response('<main><p>장소: 합성물빛공원</p><p>주소: 서울특별시 강동구</p></main><footer>문의처</footer>',{headers:{'content-type':'text/html'}});
+const visible=await readPage(evidence.url);ok(visible.includes('강동구'));ok(!visible.includes('문의처'));
+console.log(JSON.stringify({checks,result:'passed',fakeResearchAuthRpc:true,actualAi:0,operatingDb:0}));
