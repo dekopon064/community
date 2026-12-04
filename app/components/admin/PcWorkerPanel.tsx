@@ -60,10 +60,12 @@ export default function PcWorkerPanel({disabled=false,showFactAdvice=false,revie
       <p className="text-sm leading-6 text-info-muted">선택한 수집원을 1회 수집합니다. 전체는 아래 순서대로 실행하며, 실패·응답 불명에서는 남은 수집을 중단합니다. 수집만으로 AI를 실행하지 않습니다.</p>
       <ul className="space-y-1 text-sm leading-6 text-info-muted">{workerCatalog.filter(row=>source==='all'||row.id===source).map(row=><li key={row.id}>{row.label}: {row.collectionHint}</li>)}</ul>
       {disabled&&<p className="text-sm text-info-status">편집·저장 중인 내용을 먼저 정리해 주세요.</p>}
-      <RunResult run={runs.collect}/>
+      {view.awaitingRun?.kind==='collect'
+        ? <p role="status">{view.unknown?'수집 결과 불명 · 최신 실행 상태 확인':'수집 요청 확인 중'}</p>
+        : <RunResult run={runs.collect} uncertain={view.unknown&&view.run?.command.kind==='collect'}/>}
     </section>
     <SuitabilityPanel locked={locked(view,disabled)} disabled={disabled || view.busy || view.sending || view.unknown} run={runs.suitability} reviewRevision={reviewRevision} aiRun={runs.ai} onMoved={onSuitabilityMoved}
-      start={()=>run({source:"all",kind:"suitability",limit:"all"})}/>
+      start={id=>run({source:"all",kind:"suitability",limit:"all"},id)}/>
     {showFactAdvice&&<AdviceBatch locked={locked(view,disabled)} start={id=>run({source:'all',kind:'fact_advice',limit:'all'},id)}
       status={runs.fact_advice?stateText[runs.fact_advice.state]+' · 제안 결과 '+(runs.fact_advice.counts.completed??0)+'건':undefined}/>}
   </div>;
@@ -100,7 +102,7 @@ export function RunResult({run,uncertain=false}:{run?:WorkerRun;uncertain?:boole
     run.sourceResults?.every(row=>row.state==='completed' && row.counts.new_saved!==undefined);
   const counts=kind==='collect'&&run.sourceResults?.length?Object.fromEntries(Object.entries(run.counts)
     .filter(([key])=>key.endsWith('_sources') || (key==='new_saved' && showSavedTotal))):run.counts;
-  return <section aria-label={`최근 ${kind==='collect'?'수집':'AI'} 실행 결과`} aria-live="polite" className="border-t border-info-rule pt-4">
+  const detail = <section aria-label={`최근 ${kind==='collect'?'수집':'AI'} 실행 결과`} aria-live="polite" className="border-t border-info-rule pt-4">
     <h3 className="font-semibold">{kind==='ai'?'AI 실행 상세':run.command.source==='all'?'전체 수집원':workerSources[run.command.source]} · {uncertain?stateText.unknown:resultState(run)}</h3>
     {run.state==='auth_required'?<p className="mt-2 text-sm leading-6 text-info-status">기존 Pro 로그인 경로에서 인증을 확인해 주세요. 이 화면에서는 로그인을 자동으로 열거나 AI를 다시 호출하지 않습니다.</p>:<Counts counts={counts}/>}
     {!!run.sourceResults?.length&&<ul className="mt-3 space-y-3">{run.sourceResults.map(row=><li key={row.source}><p className="text-sm font-semibold">{workerSources[row.source]} · {resultState(row)}</p><Counts counts={row.counts}/></li>)}</ul>}
@@ -113,4 +115,27 @@ export function RunResult({run,uncertain=false}:{run?:WorkerRun;uncertain?:boole
     {run.code==='retry_registered'&&<p className="mt-2 text-sm leading-6 text-info-status">기존 worker가 재시도 상태를 반환해 이번 실행을 중단했습니다. 같은 항목을 다시 호출하지 않습니다.</p>}
     <p className="mt-2 text-sm leading-6 text-info-muted">검토 목록은 기존 새로고침으로 확인해 주세요. 실행 기록이 없다는 표시만으로 이전 작업 완료를 판단하지 마세요.</p>
   </section>;
+  if(kind!=='collect' || (run.state==='running' && !uncertain)) return detail;
+  const rows=run.sourceResults ?? [];
+  const expected=workerCatalog.filter(row=>source==='all'||row.id===source);
+  const complete=expected.every(entry=>rows.some(row=>row.source===entry.id && row.state==='completed'));
+  const issues=[run,...rows];
+  const problems:string[]=[];
+  if(uncertain||issues.some(row=>row.state==='unknown'||row.counts.state_unknown>0)) problems.push('수집 결과 불명');
+  if(issues.some(row=>row.state==='stopped')) problems.push('수집 중단');
+  if(issues.some(row=>row.counts.failed>0||row.state==='failed'||row.state==='partial')) problems.push('수집 실패 포함');
+  if(issues.some(row=>row.counts.unprocessed_sources>0||row.counts.unprocessed>0||row.counts.pending_remaining>0)) problems.push('미처리 항목 있음');
+  if(rows.some(row=>(row.counts.requests??row.counts.request_count)===0)) problems.push('HTTP 요청 0회인 수집원 있음');
+  const saved=rows.every(row=>row.counts.new_saved!==undefined)?rows.reduce((sum,row)=>sum+row.counts.new_saved,0):undefined;
+  let summary='수집 완료 여부 확인 필요 · 최신 실행 상태 확인';
+  if(problems.length){
+    summary=[...problems,problems.includes('수집 결과 불명')?'최신 실행 상태 확인':'수집원별 상세 확인'].join(' · ');
+  }else if(complete && run.state==='completed'){
+    summary='수집 완료'+(saved===undefined?' · 신규 건수 미확인':' · 신규 '+saved+'건');
+  }else if(run.state==='auth_required'){
+    summary='수집 인증 확인 필요 · PC 연결 확인';
+  }
+  return <details key={run.requestId} data-review-result className="border-t border-info-rule">
+    <summary className="cursor-pointer py-3 font-semibold">{summary} · 상세 보기</summary>{detail}
+  </details>;
 }

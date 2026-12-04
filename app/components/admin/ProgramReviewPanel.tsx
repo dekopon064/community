@@ -67,7 +67,7 @@ function SavedProgramFacts({item,draft,onChange,disabled,onEditing}:{item:Item;d
  </ReviewValueRow>;
  })}</dl></details>;
 }
-export default function ProgramReviewPanel({id,onBlocked,onResult}:{id:string;onBlocked:(blocked:boolean)=>void;onResult:(item:{id:string;status:string;source:{title:string};result:{reasons:string[]}})=>void}){
+export default function ProgramReviewPanel({id,onBlocked,onResult,onFactOpened}:{id:string;onFactOpened?:(id:string, heading:HTMLElement|null)=>void;onBlocked:(blocked:boolean)=>void;onResult:(item:{id:string;status:string;source:{title:string};result:{reasons:string[]}})=>void}){
  const [item,setItem]=useState<Item|null>(null),[draft,setDraft]=useState<ProgramFacts|null>(null);
  const [filterBlocked,setFilterBlocked]=useState(false);
  const [factEditing,setFactEditing]=useState(false);
@@ -101,7 +101,7 @@ export default function ProgramReviewPanel({id,onBlocked,onResult}:{id:string;on
  function accept(next:Item){setItem(next);setDraft(structuredClone(next.facts));setNote("");setExcludeNote("");setResolve([]);setConfirm(false);}
  useEffect(()=>{const controller=new AbortController();request(id,undefined,controller.signal).then(next=>{accept(next);setError("");}).catch(e=>{if(!controller.signal.aborted)setError(e instanceof Failure?e.message:"unavailable");}).finally(()=>{if(!controller.signal.aborted)setBusy(false);});return()=>controller.abort();},[id]);
  const loadedId=item?.id;
- useEffect(()=>{if(loadedId)focus(heading.current);},[loadedId]);
+ useEffect(()=>{if(loadedId){if(onFactOpened)onFactOpened(loadedId,heading.current);else focus(heading.current);}},[loadedId,onFactOpened]);
  useEffect(()=>{if(error||notice)focus(message.current);},[error,notice]);
  async function submit(command:ProgramCommand & {reasonCode?:QuickReason;requestId?:string}){if(sending.current)return;sending.current=true;setBusy(true);setError("");setNotice("");
  try{if(command.action==="exclude"){const key=JSON.stringify(command);if(pendingRequest.current?.key!==key)pendingRequest.current={key,id:crypto.randomUUID()};command={...command,requestId:pendingRequest.current.id};}
@@ -113,7 +113,7 @@ export default function ProgramReviewPanel({id,onBlocked,onResult}:{id:string;on
  {(error||notice)&&<div ref={message} role={error?"alert":"status"} tabIndex={-1} className="mb-6 scroll-mt-36 border-y border-info-rule py-4 leading-7"><p className={error?"text-info-status":"text-info-body"}>{error?failureText[error]??error:notice}</p>
  {error&&<div className="mt-3 flex flex-wrap gap-3">{(unsaved&&!dateDraft)&&<button type="button" className={secondaryButton} disabled={operationBusy||filterBlocked||classificationBlocked||factEditing} onClick={()=>void reload(true)}>입력을 유지하고 저장 상태 확인</button>}<button type="button" className={secondaryButton} disabled={operationBusy||filterBlocked||classificationBlocked||factEditing} onClick={()=>void reload()}>{(unsaved)?"입력을 버리고 최신 내용 불러오기":"최신 내용 다시 확인"}</button>{["signed_out","forbidden"].includes(error)&&<Link prefetch={false} href="/ko/login?next=%2Fko%2Fadmin" className={secondaryButton}>로그인 상태 확인</Link>}</div>}</div>}
  {!item?<p role="status" className="py-6 text-info-muted">{busy?"서울 예약 항목을 불러오는 중입니다.":"항목을 불러오지 못했습니다."}</p>:<>
- <header className="border-b border-info-rule pb-5"><h2 ref={heading} tabIndex={-1} className="scroll-mt-36 break-keep text-2xl font-bold leading-snug">{item.source.title}</h2><p className="mt-3 text-info-status">서울 공공서비스예약 · {statusText[item.status]}</p></header>
+ <header className="border-b border-info-rule pb-5"><h2 ref={heading} data-fact-heading tabIndex={-1} className="scroll-mt-36 break-keep text-2xl font-bold leading-snug">{item.source.title}</h2><p className="mt-3 text-info-status">서울 공공서비스예약 · {statusText[item.status]}</p></header>
  <ClassificationPanel
   compactReference
   sourceReasonLabel={code=>programReasonText[code]??item.reasonGuidance.find(r=>r.code===code)?.text??"추가 확인이 필요한 항목입니다"}

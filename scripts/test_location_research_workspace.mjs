@@ -118,25 +118,56 @@ seed(0);assert.deepEqual(await list(),{total:0,targets:[],questions:[]});
 fail=true;assert.notEqual((await locationResearchRequest(post({action:'list'}),deps)).status,200);
 seed();
 console.log('PASS mixed queue (17/12); role and district evidence; export changes (12/8); partial save (6/3); 33 records in 2 pages; empty/error.');
+const {installFixtureWorker,testReviewResultFolds}=await import('./fixtures/test-review-result-folds.mjs');
+const catalog=JSON.parse(await readFile(path.join(root,'app/lib/pc-worker/sources.json'),'utf8'));
+const foldDemo=process.argv.includes('--fold-demo');
+function seedFoldDemo(){
+  seed();
+  for(const [key,filter] of filters){
+    if([15,16,17].some(n=>id(n)===key))continue;
+    filter.origins.location='operator';
+    filter.data.location=structuredClone(filters.get(id(1)).data.location);
+  }
+}
+const previousReport={id:actor,policy:'1.0',readAt:'2026-12-04T00:00:00Z',
+  items:Array.from({length:7},(_,i)=>({id:id(i+1),key:'SYNTHETIC-'+i,title:'합성 판정 '+(i+1),state:'done',
+    source:sources[0],queue:'facts',currentStage:'facts',moved:false,reused:true,
+    decision:{group:i?'keep':'check',clause:i?'K02':'K01',reason:'보존 원문에서 활동 내용과 참여 조건을 확인했습니다.',
+      quote:'지역 문화를 해설하는 프로그램에 참여할 수 있습니다.',note:'세부 회차별 참여 조건을 확인해 주세요.'}}))};
+if(foldDemo)seedFoldDemo();
+async function locationResponse(body){
+  const reply=await locationResearchRequest(post(body),deps);
+  if(!foldDemo||body.action!=='investigate'||![id(16),id(17)].includes(body.target.id)||!reply.ok)return reply;
+  const data=await reply.json();
+  Object.assign(data.report.items[0],{status:'error',evidence:null});
+  return Response.json(data);
+}
 const css=(await require('postcss')([require('@tailwindcss/postcss')({base:root})]).process(await readFile(path.join(root,'app/globals.css'),'utf8'),{from:path.join(root,'app/globals.css')})).css;
 const server=createServer(async(req,res)=>{
   try{
     const parts=[];for await(const part of req)parts.push(part);
     const url=new URL(req.url,origin);
 
+    if(foldDemo&&url.pathname==='/fixture-worker.js'){
+      res.writeHead(200,{'content-type':'text/javascript'}).end('('+installFixtureWorker.toString()+')('+JSON.stringify(catalog)+');');return;
+    }
     if(url.pathname==='/app.css'){res.writeHead(200,{'content-type':'text/css'}).end(css);return;}
     if(url.pathname==='/bundle.js'){res.writeHead(200,{'content-type':'text/javascript'}).end(bundle);return;}
-    if(url.pathname==='/'){res.writeHead(200,{'content-type':'text/html; charset=utf-8','Content-Security-Policy':"default-src 'self'; connect-src 'self'; style-src 'self' 'unsafe-inline'; img-src 'self' data:"}).end('<!doctype html><html lang=ko><meta charset=utf-8><meta name=viewport content="width=device-width,initial-scale=1"><link rel="stylesheet" href="/app.css"><title>개최 지역 조사 · 합성 자료</title><p>로컬 검증용 합성 자료</p><main class="mx-auto max-w-7xl p-4"><div id=root></div></main><script src=/bundle.js></script></html>');return;}
+    if(url.pathname==='/'){res.writeHead(200,{'content-type':'text/html; charset=utf-8','Content-Security-Policy':"default-src 'self'; connect-src 'self'; style-src 'self' 'unsafe-inline'; img-src 'self' data:"}).end('<!doctype html><html lang=ko><meta charset=utf-8><meta name=viewport content="width=device-width,initial-scale=1"><link rel="stylesheet" href="/app.css"><title>개최 지역 조사 · 합성 자료</title><p>로컬 검증용 합성 자료</p><main class="mx-auto max-w-7xl p-4"><div id=root></div></main>'+(foldDemo?'<script src=/fixture-worker.js></script>':'')+'<script src=/bundle.js></script></html>');return;}
     const r=url.pathname==='/api/admin/review'?await listReviews(new Request(url),deps):
-      url.pathname==='/api/admin/location-research'?await locationResearchRequest(post(JSON.parse(Buffer.concat(parts))),deps):
+      url.pathname==='/api/admin/location-research'?await locationResponse(JSON.parse(Buffer.concat(parts))):
       url.pathname.startsWith('/api/admin/review/facts/')?await reviewDetail(new Request(url),'facts',url.pathname.split('/').at(-1),deps):
-      url.pathname==='/api/admin/suitability'?Response.json({report:null}):Response.json({code:'not_found'},{status:404});
+      url.pathname==='/api/admin/suitability'?Response.json({report:foldDemo?previousReport:null}):Response.json({code:'not_found'},{status:404});
     res.writeHead(r.status,Object.fromEntries(r.headers)).end(Buffer.from(await r.arrayBuffer()));
   }catch(e){console.error(e);res.writeHead(500).end();}
 });
 await new Promise(resolve=>server.listen(port,'127.0.0.1',resolve));
 if(process.argv.includes('--preview'))console.log(origin);
-else{
+else if(foldDemo){
+  try{
+    await testReviewResultFolds({origin,seedFoldDemo,writes:()=>writes,id,require});
+  }finally{server.close();}
+}else{
   let browser;
   try{
     const {chromium}=require(process.env.PLAYWRIGHT_MODULE||'playwright');
@@ -224,7 +255,7 @@ else{
         assert.ok(visible,'final row controls unobscured');
       }
       console.log('AFTER '+width+'px: '+(width===360?3:2)+' clicks, no return to list top.');
-      await apply.click();await get('반영 완료 11건 · 건너뜀 0건 · 미처리 0건').waitFor();
+      await apply.click();await get('최근 반영 요청 · 반영 완료 11건 · 건너뜀 0건 · 미처리 0건').waitFor();
       assert.equal(new Set(writes).size,11);assert.equal(writes.length,11);assert.ok(!writes.includes(id(17)));
       seed();await openPanel();actions.length=0;
       await button('조사할 글 전체 선택').click();
@@ -243,6 +274,7 @@ else{
       await all.check();
       assert.equal(await button('선택한 11건 반영').isEnabled(),true);
       assert.equal(await select(17).count(),0);
+      await get('원문 확인 필요 1건 보기').click();
       assert.equal(await article(17).getByRole('button',{name:'이 글 검토 열기'}).count(),1);
       await select(2).uncheck();
       assert.equal(await all.evaluate(el=>el.indeterminate),true);
@@ -277,13 +309,14 @@ else{
         await get('조사 완료 28건 · 건너뜀 0건 · 미처리 0건').waitFor();
         assert.equal(writes.length,0);
         const detail=page.waitForResponse(r=>r.url().endsWith('/api/admin/review/facts/'+id(17)));
+        await get('원문 확인 필요 1건 보기').click();
         await article(17).getByRole('button',{name:'이 글 검토 열기'}).click();
         assert.equal((await detail).status(),200);
         await page.getByRole('heading',{name:'합성 17 · 개최 지역',exact:true,level:2}).waitFor();
-        await all.check();
+        await get('개최 지역 조사').click();await all.check();
         await select(2).uncheck();
         await button('선택한 26건 반영').click();
-        await get('반영 완료 26건 · 건너뜀 0건 · 미처리 0건').waitFor();
+        await get('최근 반영 요청 · 반영 완료 26건 · 건너뜀 0건 · 미처리 0건').waitFor();
         assert.equal(new Set(writes).size,26);
         assert.ok(!writes.includes(id(2))&&!writes.includes(id(17)));
       }
@@ -314,7 +347,11 @@ else{
         await route.fetch();await route.abort();
       });
       await article(2).getByRole('button',{name:/이 글만 반영/}).click();
-      await article(2).getByRole('button',{name:'최신 저장값 확인'}).click();
+      await article(2).getByRole('button',{name:'최신 저장값 확인'}).waitFor();
+      const applyCount=actions.filter(x=>x==='apply').length;
+      await get('개최 지역 조사').click();
+      await button('합성 2 · 개최 지역 · 최신 저장값 확인').click();
+      assert.equal(actions.filter(x=>x==='apply').length,applyCount);
       await article(2).getByText(/현재 개최 지역 · 서울 강동구/).waitFor();
       assert.deepEqual(writes,[id(2)]);assert.equal(await article(2).getByText('반영 결과 확인 필요',{exact:true}).count(),1);
       assert.deepEqual(errors,[]);

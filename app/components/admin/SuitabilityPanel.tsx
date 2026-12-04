@@ -5,7 +5,7 @@ import {workerSources} from '@/app/lib/pc-worker/contracts';
 import type {SuitabilityReport, SuitabilityRow} from '@/app/lib/review/suitability';
 import {primaryButton,secondaryButton} from './ReviewEditors';
 
-const groups = {exclude:'제외 권장',check:'확인 필요',keep:'적합 제안'} as const;
+const groups = {check:'확인 필요',exclude:'제외 권장',keep:'적합 제안'} as const;
 const stages = {facts:'사람 사실 review',ai:'AI 작업 대기',processing:'AI 처리 중',unknown:'현재 단계 확인 필요',candidate:'후보 생성 확인',excluded:'제외 확인'} as const;
 const outcomes = {moved:'이동 완료',skipped:'상태·버전 변경으로 건너뜀',failed:'이동 실패',unknown:'결과 불명',unprocessed:'미처리'} as const;
 type Outcome = keyof typeof outcomes;
@@ -21,7 +21,7 @@ async function readReport(id?:string,signal?:AbortSignal):Promise<SuitabilityRep
   return report;
 }
 
-export default function SuitabilityPanel({locked,disabled,run,start,onMoved,reviewRevision,aiRun}:{reviewRevision?:number;aiRun?:WorkerRun;locked:boolean;disabled:boolean;run?:WorkerRun;start:()=>void;onMoved?:(rows:SuitabilityRow[])=>void}) {
+export default function SuitabilityPanel({locked,disabled,run,start,onMoved,reviewRevision,aiRun}:{reviewRevision?:number;aiRun?:WorkerRun;locked:boolean;disabled:boolean;run?:WorkerRun;start:(requestId:string)=>void;onMoved?:(rows:SuitabilityRow[])=>void}) {
   const [report,setReport] = useState<SuitabilityReport|null>(null);
   const [checked,setChecked] = useState<string[]>([]);
   const [confirm,setConfirm] = useState(false);
@@ -33,6 +33,7 @@ export default function SuitabilityPanel({locked,disabled,run,start,onMoved,revi
   const submitting = useRef(false);
   const notified = useRef(new Set<string>());
   const moveRun = useRef<string|null>(null);
+  const [foregroundId,setForegroundId] = useState<string|null>(null);
   const startPending = useRef(false);
   const loadedRun = useRef<string | undefined>(undefined);
   const requestId = run?.requestId;
@@ -123,7 +124,8 @@ export default function SuitabilityPanel({locked,disabled,run,start,onMoved,revi
   }
   return <section aria-label="콘텐츠 적합성 점검" className="mt-5 space-y-3 border-t border-info-rule pt-4">
     <div className="flex flex-wrap items-center gap-2"><button type="button" disabled={locked || saving || active} className={primaryButton} onClick={()=>{
-      if(startPending.current) return; startPending.current=true;start();
+      if(startPending.current) return; startPending.current=true;
+      const id=crypto.randomUUID();setForegroundId(id);start(id);
     }}>미판정 콘텐츠 적합성 점검</button>
     <button type="button" className={secondaryButton} disabled={saving || active} onClick={()=>setRefresh(n=>n+1)}>점검 결과 다시 확인</button></div>
     {active && <p role="status">적합성 점검 중 · 새 판정 {run?.counts.classified??0}건</p>}
@@ -142,9 +144,11 @@ export default function SuitabilityPanel({locked,disabled,run,start,onMoved,revi
       {items.some(row=>row.decision && !row.moved) && <p className="text-sm text-info-muted">휴지통으로 옮길 항목만 체크하세요.</p>}
       {Object.entries(groups).map(([group,label])=>{
         const rows=items.filter(row=>row.decision?.group===group);
-        return rows.length>0 && <div key={group}><h3 className="font-semibold">{label} {rows.length}건</h3><ul>{rows.map(display)}</ul></div>;
+        return rows.length>0 && <details key={report.id+group} data-review-result open={foregroundId===report.id}>
+          <summary className="cursor-pointer py-2"><h3 className="inline font-semibold">{label} {rows.length}건</h3> 보기</summary>
+          <ul>{rows.map(display)}</ul></details>;
       })}
-      {items.some(row=>row.state!=='done') && <details><summary>판정 미확정 {items.filter(row=>row.state!=='done').length}건</summary>
+      {items.some(row=>row.state!=='done') && <details key={report.id} data-review-result open={foregroundId===report.id}><summary className="cursor-pointer py-2">판정 미확정 {items.filter(row=>row.state!=='done').length}건 보기</summary>
         <ul>{items.filter(row=>row.state!=='done').map(row=><li key={row.id}>{row.title} · {row.state==='waiting'?'미처리':'응답·저장 확인 필요'}</li>)}</ul></details>}
       {lastBatch.length>0 && <p role="status">최근 이동 요청 {lastBatch.length}건 · 이동 성공 {counts.moved}건 · 실패 {counts.failed}건 · 미처리 {counts.unprocessed}건
         {counts.skipped>0 && ' · 상태·버전 변경으로 건너뜀 '+counts.skipped+'건'}

@@ -198,11 +198,16 @@ try {
  assert.equal(await box(0).count(),0);
  assert.equal(await box(2).count(),0);
  assert.equal(calls,1);assert.equal(await page.locator('input:checked').count(),0);
+ async function openGroups(){
+   const groups=page.locator('section[aria-label="콘텐츠 적합성 점검"] details[data-review-result]:not([open]) > summary');
+   while(await groups.count())await groups.first().click();
+ }
  async function resetSelection(){
    for(const row of rows){row.moved=false;row.currentStage=row.queue;}
    skipItem=failItem=interruptItem=loseBeforeSave=undefined;
    moves=[];attempted.length=0;
    await page.reload();
+   await page.getByRole('heading',{name:/제외 권장/}).waitFor();await openGroups();
    for(const i of [0,1,2])await box(i).check();
  }
  async function confirmMove(n){
@@ -219,7 +224,7 @@ try {
  assert.equal(rows[3].moved,false);
  assert.equal(await page.getByRole('heading',{name:/제외 권장/}).count(),0);
  assert.equal(await page.getByRole('region',{name:'콘텐츠 적합성 점검'}).getByRole('checkbox').count(),1);
- await box(3).check();
+ await openGroups();await box(3).check();
  await confirmMove(1);
  await page.getByText('남은 점검 항목이 없습니다.').waitFor();
  await summary.filter({hasText:'이동 성공 1건 · 실패 0건 · 미처리 0건'}).waitFor();
@@ -264,7 +269,7 @@ try {
  const festivalButton=aside.getByRole('button').filter({hasText:festivalRow.title});
  assert.equal(await festivalButton.count(),1);
  await festivalButton.click();
- await page.getByRole('heading',{name:'서울문화포털 수집 검토'}).waitFor();
+ await page.getByRole('heading',{name:festival.source.title,exact:true}).waitFor();
  assert.equal(await aside.getByText(rows[0].title,{exact:true}).count(),0);
  assert.equal(await aside.getByText(rows[2].title,{exact:true}).count(),1);
  await page.getByRole('button',{name:'AI 작업 대기',exact:true}).click();
@@ -298,7 +303,7 @@ try {
  await ai.getByRole('button',{name:'다음 목록'}).click();
  await ai.getByRole('heading',{name:'다른 대기 항목 24',exact:true}).waitFor();
  assert.equal(await ai.getByRole('button',{name:'이전 목록'}).isEnabled(),true);
- await box(3).check();
+ await openGroups();await box(3).check();
  await confirmMove(1);
  await ai.getByText('실행 가능한 AI 작업 · 남은 25건').waitFor();
  assert.equal(await ai.getByRole('button',{name:'이전 목록'}).isEnabled(),false);
@@ -317,14 +322,14 @@ try {
  await page.locator('#foreignEligibility').selectOption('eligible');
  await page.locator('#deadlineKind').selectOption('none');
  await page.getByRole('button',{name:'사실 저장·재평가'}).click();
- await workshop.getByText(/AI 작업 대기/).waitFor();
+ await openGroups();await workshop.getByText(/AI 작업 대기/).waitFor();
  assert.equal(await box(2).isChecked(),true);
  await region.getByRole('heading',{name:'적합 제안 2건'}).waitFor();
  await page.getByRole('button',{name:'AI 작업 대기',exact:true}).click();
  await page.getByRole('button',{name:'PC 연결',exact:true}).click();
  await page.getByRole('button',{name:'AI 실행',exact:true}).click();
  await region.getByRole('heading',{name:'적합 제안 1건'}).waitFor();
- assert.equal(await box(2).count(),0);assert.ok(await box(0).isChecked());
+ await openGroups();assert.equal(await box(2).count(),0);assert.ok(await box(0).isChecked());
  rows[1].currentStage='unknown';
  await region.getByRole('button',{name:'점검 결과 다시 확인'}).click();
  await region.getByText(/TEST-1 · 현재 단계 확인 필요/).waitFor();
@@ -372,7 +377,7 @@ try {
  const reportRow=key=>region.getByRole('listitem').filter({hasText:key});
  await keepCount(6).waitFor();
  await aside.getByText(title,{exact:true}).first().click();
- await page.getByLabel('기타 제외 사유',{exact:true}).fill('중복');
+ await openGroups();await page.getByLabel('기타 제외 사유',{exact:true}).fill('중복');
  async function excludeCustom(){
    await page.getByRole('button',{name:'사유를 남기고 제외'}).click();
    const accept=page.getByRole('button',{name:'확인하고 제외'});await accept.click();await accept.waitFor({state:'detached'});

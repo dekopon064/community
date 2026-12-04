@@ -126,7 +126,7 @@ function IssueEvidence({ item, code }: { item: Item; code: string }) {
   return evidence.length ? <p className="mt-2 whitespace-pre-wrap break-words leading-7 text-info-body">{[...new Set(evidence)].join('\n')}</p> : null;
 }
 
-export default function MySeoulReviewPanel({ id, onBlocked, onResult }: { id: string; onBlocked: (blocked: boolean) => void; onResult: (next: Item) => void }) {
+export default function MySeoulReviewPanel({ id, onBlocked, onResult, onFactOpened }: { id: string; onFactOpened?: (id:string, heading:HTMLElement|null)=>void; onBlocked: (blocked: boolean) => void; onResult: (next: Item) => void }) {
   const [item, setItem] = useState<Item | null>(null), [draft, setDraft] = useState<MySeoulFacts | null>(null);
   const [filterDraft, setFilterDraft] = useState<ContentFilters | null>(null), [pendingRepeat, setPendingRepeat] = useState(false), [filterReset, setFilterReset] = useState(0);
   const [filterError, setFilterError] = useState(''), [filterNotice, setFilterNotice] = useState('');
@@ -159,7 +159,7 @@ export default function MySeoulReviewPanel({ id, onBlocked, onResult }: { id: st
   function showFailure(e: unknown) { setError(e instanceof Error ? e.message : 'unavailable'); setErrorDetail(myseoulErrorMessage(e)); }
   useEffect(() => { const controller = new AbortController(); request(id, undefined, controller.signal).then(next => { accept(next); setError(''); }).catch(e => { if (!controller.signal.aborted) showFailure(e); }).finally(() => { if (!controller.signal.aborted) setBusy(false); }); return () => controller.abort(); }, [id]);
   const loadedId = item?.id;
-  useEffect(() => { if (loadedId) focus(heading.current); }, [loadedId]);
+  useEffect(() => { if (loadedId) { if (onFactOpened) onFactOpened(loadedId,heading.current); else focus(heading.current); } }, [loadedId,onFactOpened]);
   useEffect(() => { if (error || notice) focus(message.current); }, [error, notice]);
   async function submit(command: MySeoulCommand) {
     if (sending.current || editingFilter!==null) return; sending.current = true; setBusy(true); setError(''); setNotice('');
@@ -265,7 +265,7 @@ export default function MySeoulReviewPanel({ id, onBlocked, onResult }: { id: st
     {(error || notice) && <div ref={message} tabIndex={-1} role={error ? 'alert' : 'status'} className="mb-6 scroll-mt-36 border-y border-info-rule py-4 leading-7"><p className={error ? 'text-info-status' : 'text-info-body'}>{error ? errorDetail || failureText.unavailable : notice}</p>
       {error && <div className="mt-3 flex flex-wrap gap-3"><button type="button" className={secondaryButton} disabled={busy} onClick={() => void reload()}>{unsaved ? '입력을 버리고 최신 내용 불러오기' : '최신 내용 다시 확인'}</button>{['signed_out', 'forbidden'].includes(error) && <Link prefetch={false} href="/ko/login?next=%2Fko%2Fadmin" className={secondaryButton}>로그인 상태 확인</Link>}</div>}</div>}
     {!item || !draft ? <p role="status" className="py-6 text-info-muted">{busy ? '마이서울플러스 항목을 불러오는 중입니다.' : '항목을 불러오지 못했습니다.'}</p> : <>
-      <header className="border-b border-info-rule pb-5"><h2 ref={heading} tabIndex={-1} className="scroll-mt-36 break-keep text-2xl font-bold leading-snug">{item.source.title}</h2><p className="mt-3 text-info-status">마이서울플러스 · {statusText[item.status]}</p></header>
+      <header className="border-b border-info-rule pb-5"><h2 ref={heading} data-fact-heading tabIndex={-1} className="scroll-mt-36 break-keep text-2xl font-bold leading-snug">{item.source.title}</h2><p className="mt-3 text-info-status">마이서울플러스 · {statusText[item.status]}</p></header>
       <ClassificationPanel
         compactReference
         key={id+item.version}
