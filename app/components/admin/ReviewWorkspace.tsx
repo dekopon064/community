@@ -105,6 +105,14 @@ export default function ReviewWorkspace() {
   const sending = useRef(false);
   const trashBusy = useCallback((value: boolean) => setBusy(value), []);
   const restored = useCallback(() => setReload(n => n + 1), []);
+  const workspace = useRef<HTMLDivElement>(null);
+  const requestedFact = useRef<string | null>(null);
+  const factOpened = useCallback((id: string, heading: HTMLElement | null) => {
+    if (requestedFact.current !== id || !heading) return;
+    requestedFact.current = null;
+    workspace.current?.querySelectorAll<HTMLDetailsElement>('details[data-review-result][open]').forEach(panel => { panel.open = false; });
+    focusTask(heading);
+  }, []);
   const detailHeading = useRef<HTMLHeadingElement>(null);
   const resultMessage = useRef<HTMLParagraphElement>(null);
   const errorMessageBox = useRef<HTMLDivElement>(null);
@@ -163,7 +171,9 @@ export default function ReviewWorkspace() {
   }
 
   // Move focus with the task, especially when the mobile detail is below the list.
-  useEffect(() => { if (item && !silentSave.current) focusTask(detailHeading.current); }, [item]);
+  useEffect(() => { if (item?.kind === "facts") factOpened(item.id, detailHeading.current);
+    else if (item && !silentSave.current) focusTask(detailHeading.current);
+  }, [item, factOpened]);
   useEffect(() => { if (error) focusTask(errorMessageBox.current); else if (notice && !silentSave.current) focusTask(resultMessage.current); }, [error, notice]);
   useEffect(() => { if (confirmation) focusTask(confirmationBox.current); }, [confirmation]);
 
@@ -176,6 +186,11 @@ export default function ReviewWorkspace() {
   async function select(id: string, source?: string) {
     if (busy || dirty || confirmation || kind === "ai" || kind === "trash") return;
     const sourceName = source ?? list.find(row => row.id === id)?.sourceName;
+    requestedFact.current = kind === "facts" ? id : null;
+    if (kind === "facts" && (myseoulId === id || programId === id)) {
+      const heading = workspace.current?.querySelector<HTMLElement>('[data-fact-heading]');
+      if (heading) { factOpened(id, heading); return; }
+    }
     silentSave.current = false; completedAction.current = null; uncertainAction.current = null; setNextIndex(null);
     setError(""); setNotice(""); setItem(null);
     if (kind === "facts" && sourceName === "myseoul_program") { setProgramId(null); setMyseoulId(id); return; }
@@ -192,11 +207,13 @@ export default function ReviewWorkspace() {
   }
   function switchKind(next: ReviewKind | "ai" | "trash" | "published") {
     if (busy || dirty || confirmation || next === kind) return;
+    requestedFact.current = null;
     ++listGeneration.current; setNextIndex(null); setCandidateTotal(null); silentSave.current = false;
     setKind(next); setOffset(0); setList([]); setItem(null); setProgramId(null); setMyseoulId(null); setFacts(null); setContent(null); setNotice(""); setError(""); setErrors({}); setLoading(next !== "ai" && next !== "trash");
   }
   function openAiRecheck(next:AiReview){
     if(busy||dirty||confirmation||!next.recheckPending)return;
+    requestedFact.current=next.sourceItemId;
     setKind('facts');setOffset(0);setItem(null);setFacts(null);setContent(null);setNotice('AI 대기는 보류 중입니다. 필요한 사실을 수정한 뒤 AI 작업 대기에서 최신 값을 확인하고 재검토를 완료해 주세요.');setError('');setLoading(true);setReload(n=>n+1);
     if(next.sourceName==='seoul_reservation'){setProgramId(next.sourceItemId);setMyseoulId(null);}
     else if(next.sourceName==='myseoul_program'){setMyseoulId(next.sourceItemId);setProgramId(null);}
@@ -293,7 +310,7 @@ export default function ReviewWorkspace() {
   const errorMessage = error === "candidate_result_unknown" ? "최신 조회로 처리 결과를 확인하지 못했습니다. 입력은 유지했습니다." : error ? publishedMode && error === "program_unavailable" ? "현재 수집원 권한 또는 공개 상태로 본문을 수정할 수 없습니다. 입력은 유지했습니다." : failureText[error] ?? failureText.unavailable : "";
   const source = item ? sourceLink(item.source.url) : null;
 
-  return <PcWorkerProvider><div className="mt-8">
+  return <PcWorkerProvider><div ref={workspace} className="mt-8">
     <PcWorkerPanel showFactAdvice={kind==='facts'} reviewRevision={reload} disabled={busy || dirty || Boolean(confirmation)} onSuitabilityMoved={suitabilityMoved} />
     <nav aria-label="검토 단계" className="flex flex-wrap gap-2 border-b border-info-rule pb-4">
       <Link href="/ko/admin/living" className={secondaryButton} aria-disabled={busy||dirty||Boolean(confirmation)} onClick={event=>{if(busy||dirty||confirmation)event.preventDefault();}}>생활 글 작성</Link>
@@ -348,7 +365,7 @@ export default function ReviewWorkspace() {
       </aside>
       <section inert={locationBusy} aria-label="선택한 항목 검토" aria-busy={busy} className="min-w-0">
         {kind === "candidates" && nextIndex !== null && !item && candidateTotal !== null && list.length > 0 && <button type="button" className={primaryButton} disabled={busy || dirty} onClick={() => select(list[Math.min(nextIndex, list.length - 1)].id)}>다음 후보 검토</button>}
-        {myseoulId ? <MySeoulReviewPanel key={myseoulId} id={myseoulId} onBlocked={setProgramBlocked} onResult={programResult}/> : programId ? <ProgramReviewPanel key={programId} id={programId} onBlocked={setProgramBlocked} onResult={programResult}/> : !item ? <p className="py-6 leading-7 text-info-muted">{busy ? "항목을 불러오는 중입니다." : "목록에서 항목을 선택하면 원문과 검토할 내용을 확인할 수 있습니다."}</p> : <>
+        {myseoulId ? <MySeoulReviewPanel key={myseoulId} id={myseoulId} onFactOpened={factOpened} onBlocked={setProgramBlocked} onResult={programResult}/> : programId ? <ProgramReviewPanel key={programId} id={programId} onFactOpened={factOpened} onBlocked={setProgramBlocked} onResult={programResult}/> : !item ? <p className="py-6 leading-7 text-info-muted">{busy ? "항목을 불러오는 중입니다." : "목록에서 항목을 선택하면 원문과 검토할 내용을 확인할 수 있습니다."}</p> : <>
           <header className="border-b border-info-rule pb-5">
             <p className="text-sm text-info-status">{statusText[item.status]}</p>
             <h2 ref={detailHeading} tabIndex={-1} className="mt-2 scroll-mt-36 break-keep text-2xl font-bold leading-snug">{item.kind === "facts" ? item.source.title : item.content.titleKo}</h2>

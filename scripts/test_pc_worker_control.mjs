@@ -114,6 +114,11 @@ await test('collection results render confirmed saves per source and never total
    counts:{selected_sources:3,completed_sources:3,unprocessed_sources:0,new_saved:20},sourceResults:rows};
  const render=(run)=>renderToStaticMarkup(createElement(RunResult,{run:workerStatus({busy:run.state==='unknown',run}).run}));
  const html=render(run);
+ assert.match(html, /<summary[^>]*>수집 완료 · 신규 20건 · 상세 보기<\/summary>/);
+ assert.ok(!html.includes('<details open'));
+ assert.match(render({...run,state:'partial'}),/수집 실패 포함 · 수집원별 상세 확인/);
+ assert.match(render({...run,counts:{...run.counts,unprocessed_sources:1}}),/미처리 항목 있음/);
+ assert.match(render({...run,state:'stopped'}),/수집 중단/);
  assert.ok(html.includes('전체 수집원 · 완료'));
  assert.ok(html.includes('신규 저장 20건'));
  for(const [i,{label}] of workerCatalog.entries())assert.ok(html.includes(label+' · 완료</p><ul') &&
@@ -121,6 +126,7 @@ await test('collection results render confirmed saves per source and never total
  const unknown=render({...run,state:'unknown',code:'state_unknown',
    counts:{selected_sources:3,completed_sources:1,unprocessed_sources:1,new_saved:19},
    sourceResults:[rows[0],{...rows[1],state:'unknown',code:'state_unknown',counts:{}}]});
+ assert.match(unknown, /수집 결과 불명 · 미처리 항목 있음 · 최신 실행 상태 확인/);
  assert.ok(unknown.includes('전체 수집원 · 결과 확인 필요'));
  assert.ok(unknown.includes('My서울+ · 결과 확인 필요'));
  assert.ok(unknown.includes('미처리 수집원 1개'));

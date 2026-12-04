@@ -36,14 +36,14 @@ export default function LocationResearchPanel({refreshKey,disabled,onBusy,onSave
   const listing=answer?.key===listKey?answer.data:null;
   const listError=answer?.key===listKey&&!answer.data;
   useEffect(()=>{
-    if(!opened)return;
+    if(!opened || answer?.key===listKey)return;
     let current=true;
     locationRequest({action:'list'}).then(data=>{
       if(!Number.isSafeInteger(data.total)||!Array.isArray(data.targets)||!Array.isArray(data.questions))throw Error();
       if(current){setAnswer({key:listKey,data});setTargets(ids=>ids.filter(id=>data.targets.some((row:{id:string})=>row.id===id)));}
     }).catch(()=>{if(current)setAnswer({key:listKey,data:null});});
     return ()=>{current=false;};
-  },[opened,listKey]);
+  },[opened,listKey,answer?.key]);
   useEffect(()=>{onBusy(busy);return()=>onBusy(false);},[busy,onBusy]);
   useEffect(()=>{if(!busy&&!selected.length)return;const warn=(event:BeforeUnloadEvent)=>event.preventDefault();window.addEventListener('beforeunload',warn);return()=>window.removeEventListener('beforeunload',warn);},[busy,selected.length]);
   const available=listing?.targets??[];
@@ -110,7 +110,7 @@ export default function LocationResearchPanel({refreshKey,disabled,onBusy,onSave
         }
       }
     }finally{
-      setNotice('반영 완료 '+saved+'건 · 건너뜀 '+skipped+'건'+(failed?' · 반영 실패 '+failed+'건':'')+(unknown?' · 결과 확인 필요 '+unknown+'건':'')+' · 미처리 '+(proposals.length-done)+'건');
+      setNotice('최근 반영 요청 · 반영 완료 '+saved+'건 · 건너뜀 '+skipped+'건'+(failed?' · 반영 실패 '+failed+'건':'')+(unknown?' · 결과 확인 필요 '+unknown+'건':'')+' · 미처리 '+(proposals.length-done)+'건');
       setUnprocessed(proposals.slice(done).map(row=>row.id));
       setRefresh(n=>n+1);if(saved)onSaved();
       if(individual)requestAnimationFrame(()=>document.getElementById('location-outcome-'+ids[0])?.focus());
@@ -136,9 +136,45 @@ export default function LocationResearchPanel({refreshKey,disabled,onBusy,onSave
   }
   const toolbar='my-3 flex flex-wrap items-center gap-x-4 gap-y-2';
   const attention=findings.filter(row=>unprocessed.includes(row.id)||(row.outcome&&row.outcome!=='반영 완료')||row.message);
-  const multiple=findings.length>1;
-  return <details onToggle={e=>{if(e.target===e.currentTarget){setOpened(e.currentTarget.open);if(e.currentTarget.open)setRefresh(n=>n+1);}}} className="my-6 border-y border-info-rule py-3">
-    <summary className="cursor-pointer py-3 text-lg font-semibold">개최 지역 조사</summary>
+  const multiple=findings.length>1 && applicable.length>0;
+  const questions=findings.filter(row=>row.report && row.report.items[0].status!=='suggested' && !row.outcome);
+  const questionIds=new Set(questions.map(row=>row.id));
+  const otherRows=findings.filter(row=>!questionIds.has(row.id));
+  const pending=attention.filter(row=>!uncertain.has(row.id)).length;
+  const saved=findings.filter(row=>row.outcome==='반영 완료').length;
+  const summary=[
+    saved && '지역 반영 완료 '+saved+'건',
+    questions.length && '원문 확인 필요 '+questions.length+'건',
+    applicable.length && '반영 가능 '+applicable.length+'건',
+    uncertain.size && '저장 결과 불명 '+uncertain.size+'건',
+    pending && '처리 확인 '+pending+'건',
+  ].filter(Boolean).join(' · ');
+  const panel=useRef<HTMLDetailsElement>(null);
+  function renderRow(row:Finding){
+    const item=row.report?.items[0],e=item?.evidence,current=latest[row.id];
+    if(row.outcome==='반영 완료'&&e) return <li key={row.id} id={'location-row-'+row.id} className="break-words py-2">
+      <details data-review-result><summary id={'location-outcome-'+row.id} className="cursor-pointer break-keep py-2">
+        {row.title} · {provinceLabels[e.province]} {e.district} · <span>반영 완료</span>
+      </summary><p>{e.place}</p><blockquote className="whitespace-pre-line">{e.excerpt}</blockquote>
+        <a href={e.url} target="_blank" rel="noopener noreferrer" className="inline-block py-2 underline">원문에서 확인 · {row.origin}</a></details></li>;
+    return <li key={row.id} id={'location-row-'+row.id} tabIndex={-1} className="space-y-2 break-words py-4"><h4 className="break-words font-semibold">{row.title}</h4>
+      {e?<><p><strong>{provinceLabels[e.province]} · {e.district}</strong> · {e.place}</p>
+        <blockquote className="whitespace-pre-line break-words border-l-2 border-info-rule pl-3">{e.excerpt}</blockquote>
+        <a className="inline-flex min-h-11 items-center underline" href={e.url} target="_blank" rel="noopener noreferrer">원문에서 확인 · {row.origin}<span className="sr-only"> (새 창)</span></a>
+        {!row.outcome&&<div className={toolbar}>{multiple&&<label className="flex min-h-11 items-center gap-2"><input type="checkbox" className="size-5" disabled={locked} checked={selected.includes(row.id)} onChange={ev=>choose(toggle(selected,row.id,ev.target.checked))}/>반영할 지역 선택<span className="sr-only"> · {row.title}</span></label>}
+          <button type="button" disabled={locked} className={secondaryButton} aria-label={'이 글만 반영 · '+row.title} onClick={()=>void apply([row.id],true)}>이 글만 반영</button></div>}</>:<p>{row.message??(item&&statusText[item.status])}</p>}
+      {!e&&item&&openButton(row.id,row.source)}
+      {row.outcome&&<p role="status" id={'location-outcome-'+row.id} tabIndex={-1}>{row.outcome}</p>}
+      {uncertain.has(row.id)&&<button type="button" disabled={locked} className={secondaryButton} onClick={()=>void readLatest(row)}>최신 저장값 확인</button>}
+      {current&&<div role="status">{typeof current==='string'?current:<>
+        <p>현재 개최 지역 · {current.location.value?.scope==='nationwide'?'전국':current.location.value?.venues.map(v=>[provinceLabels[v.province],v.district,v.facility].filter(Boolean).join(' ')).join(', ')||'미확인'}</p>
+        <p>{reviewStatus[current.status]??current.status} · {aiStatusText[current.aiStatus]??current.aiStatus} · 필터 버전 {current.filterVersion}</p>
+        <details><summary>조회한 원문·검토 버전</summary><p>{current.revision}</p><p>{current.version}</p></details>
+        <p>현재 저장값을 조회했습니다. 이전 요청의 처리 결과는 확인이 필요합니다.</p></>}</div>}
+      </li>;
+  }
+  return <><details ref={panel} data-review-result onToggle={e=>{if(e.target===e.currentTarget)setOpened(e.currentTarget.open);}} className="my-6 border-y border-info-rule py-3">
+    <summary className="cursor-pointer py-3"><strong className="text-lg">개최 지역 조사</strong>{summary&&<span className="ml-2 inline-block">{summary}</span>}</summary>
     {listing?<p className="my-2 flex flex-wrap items-baseline gap-x-3"><span>사실 확인 {listing.total}건 중 <strong>조사 가능 {available.length}건</strong></span></p>:listError?<p role="alert">조사 가능 건수를 확인하지 못했습니다.</p>:<p role="status">조사 대상을 확인하는 중입니다.</p>}
     {listing&&available.length>0&&<details open={!findings.length} className="my-3">
       <summary className="min-h-11 cursor-pointer py-2 font-semibold">조사할 글 선택</summary>
@@ -160,30 +196,16 @@ export default function LocationResearchPanel({refreshKey,disabled,onBusy,onSave
       <h3 className="font-semibold" tabIndex={-1} ref={resultsRef}>조사 결과</h3>
       {multiple&&<a href="#location-selection" className="sr-only focus:not-sr-only focus:underline">반영할 제안 선택 요약으로 이동</a>}
       <div className={multiple?'md:grid md:grid-cols-[minmax(0,1fr)_17rem] md:gap-6':''}>
-      <ul className="min-w-0 divide-y divide-info-rule" onFocusCapture={event=>{
+      <div className="min-w-0"><ul className="min-w-0 divide-y divide-info-rule" onFocusCapture={event=>{
         const el=event.target,bar=controls.current;
         if(!bar||!el.matches(':focus-visible')||!window.matchMedia('(max-width: 767px)').matches)return;
         const bottom=el.getBoundingClientRect().bottom,top=bar.getBoundingClientRect().top;
         if(bottom>top&&top<innerHeight)window.scrollBy(0,bottom-top+12);
-      }}>{findings.map(row=>{
-        const item=row.report?.items[0],e=item?.evidence,current=latest[row.id];
-        return <li key={row.id} id={'location-row-'+row.id} tabIndex={-1} className="space-y-2 break-words py-4"><h4 className="break-words font-semibold">{row.title}</h4>
-          {e?<><p><strong>{provinceLabels[e.province]} · {e.district}</strong> · {e.place}</p>
-            <blockquote className="whitespace-pre-line break-words border-l-2 border-info-rule pl-3">{e.excerpt}</blockquote>
-            <a className="inline-flex min-h-11 items-center underline" href={e.url} target="_blank" rel="noopener noreferrer">원문에서 확인 · {row.origin}<span className="sr-only"> (새 창)</span></a>
-            {!row.outcome&&<div className={toolbar}>{multiple&&<label className="flex min-h-11 items-center gap-2"><input type="checkbox" className="size-5" disabled={locked} checked={selected.includes(row.id)} onChange={ev=>choose(toggle(selected,row.id,ev.target.checked))}/>반영할 지역 선택<span className="sr-only"> · {row.title}</span></label>}
-              <button type="button" disabled={locked} className={secondaryButton} aria-label={'이 글만 반영 · '+row.title} onClick={()=>void apply([row.id],true)}>이 글만 반영</button></div>}</>:<p>{row.message??(item&&statusText[item.status])}</p>}
-          {!e&&item&&openButton(row.id,row.source)}
-          {row.outcome&&<p role="status" id={'location-outcome-'+row.id} tabIndex={-1}>{row.outcome}</p>}
-          {uncertain.has(row.id)&&<button type="button" disabled={locked} className={secondaryButton} onClick={()=>void readLatest(row)}>최신 저장값 확인</button>}
-          {current&&<div role="status">{typeof current==='string'?current:<>
-            <p>현재 개최 지역 · {current.location.value?.scope==='nationwide'?'전국':current.location.value?.venues.map(v=>[provinceLabels[v.province],v.district,v.facility].filter(Boolean).join(' ')).join(', ')||'미확인'}</p>
-            <p>{reviewStatus[current.status]??current.status} · {aiStatusText[current.aiStatus]??current.aiStatus} · 필터 버전 {current.filterVersion}</p>
-            <details><summary>조회한 원문·검토 버전</summary><p>{current.revision}</p><p>{current.version}</p></details>
-            <p>현재 저장값을 조회했습니다. 이전 요청의 처리 결과는 확인이 필요합니다.</p></>}</div>}
-          </li>;
-      })}</ul>
-      {multiple&&<aside id="location-selection" tabIndex={-1} ref={controls} aria-label="반영할 제안 선택 요약" className="sticky bottom-0 z-10 max-h-[48dvh] overflow-y-auto border-t border-info-rule bg-white p-3 pb-[max(.75rem,env(safe-area-inset-bottom))] md:top-4 md:bottom-auto md:max-h-[85dvh] md:self-start md:border md:p-4">
+      }}>{otherRows.map(renderRow)}</ul>
+      {questions.length>0&&<details key="source-questions" data-review-result className="border-t border-info-rule">
+        <summary className="cursor-pointer py-3 font-semibold">원문 확인 필요 {questions.length}건 보기</summary>
+        <ul className="divide-y divide-info-rule">{questions.map(renderRow)}</ul></details>}
+      </div>{multiple&&<aside id="location-selection" tabIndex={-1} ref={controls} aria-label="반영할 제안 선택 요약" className="sticky bottom-0 z-10 max-h-[48dvh] overflow-y-auto border-t border-info-rule bg-white p-3 pb-[max(.75rem,env(safe-area-inset-bottom))] md:top-4 md:bottom-auto md:max-h-[85dvh] md:self-start md:border md:p-4">
         <label className="flex min-h-11 items-center gap-2">
           <input type="checkbox" className="size-5 shrink-0" disabled={locked||!applicable.length} checked={applicable.length>0&&selected.length===applicable.length}
             ref={input=>{if(input)input.indeterminate=selected.length>0&&selected.length<applicable.length;}}
@@ -199,5 +221,11 @@ export default function LocationResearchPanel({refreshKey,disabled,onBusy,onSave
           <ul>{attention.map(row=><li key={row.id}><a className="inline-block py-2 underline" href={'#location-row-'+row.id}>{row.title} · {row.outcome??row.message??'미처리'}</a></li>)}</ul></details>}
       </aside>}</div>
     </section>}
-  </details>;
+  </details>
+    {!opened&&findings.filter(row=>uncertain.has(row.id)).map(row=><button type="button" key={row.id} disabled={locked} className={secondaryButton} onClick={()=>{
+      if(panel.current)panel.current.open=true;
+      void readLatest(row);
+      requestAnimationFrame(()=>document.getElementById('location-row-'+row.id)?.focus());
+    }}>{row.title} · 최신 저장값 확인</button>)}
+  </>;
 }
