@@ -233,6 +233,38 @@ def parse_detail(html, url):
     return semantic
 
 
+HOUR = r"(?:[01]?\d|2[0-3]):[0-5]\d"
+HOUR_SPAN = re.compile(rf"(?<!\d)({HOUR})\s*[~～–-]\s*({HOUR})(?!\d)")
+ACTIVITY_LABEL = re.compile(r"[가-힣A-Za-z][가-힣A-Za-z ·]{0,35}(?:공연|체험|회차|수업|워크숍|상영|해설|강연|프로그램)\s*[:：]?\s*$")
+
+
+def poster_sessions_within_hours(hours, posters):
+    """Require the same whole span and separately labelled, bounded session spans."""
+    if len(hours) != 1 or not (whole := HOUR_SPAN.fullmatch(hours[0].strip())):
+        return False
+    def minutes(t):
+        h, m = map(int, t.split(':'))
+        return 60*h+m
+    start, end = map(minutes, whole.groups())
+    matched_whole = False
+    for poster in posters:
+        previous = 0
+        for span in HOUR_SPAN.finditer(poster):
+            prefix = poster[previous:span.start()]
+            if re.search(HOUR, prefix):
+                return False
+            a,b = map(minutes, span.groups())
+            if (a,b) == (start,end):
+                if re.search(r"(?:전체\s*(?:행사|축제)(?:\s*시간)?|(?:행사|축제)\s*(?:일시|시간))\s*[:：]?\s*$",prefix):
+                    matched_whole = True
+            elif not (start <= a < b <= end and ACTIVITY_LABEL.search(prefix)):
+                return False
+            previous = span.end()
+        if re.search(HOUR,poster[previous:]):
+            return False
+    return matched_whole
+
+
 def assess(event):
     """Conservative deterministic scope, NOT a replacement for human fact review."""
     evidence = event["evidence"]
@@ -271,7 +303,7 @@ def assess(event):
     times = lambda s: set(re.findall(r"(?<!\d)(?:[01]?\d|2[0-3]):[0-5]\d(?!\d)", s))
     structured_times = times(" ".join(values["hours"]))
     alt_times = times(" ".join(alts))
-    if structured_times and alt_times and structured_times != alt_times:
+    if structured_times and alt_times and structured_times != alt_times and not poster_sessions_within_hours(values["hours"], alts):
         issue("portal_information_conflict", "hours", values["hours"] + alts)
     if not body.strip(): issue("portal_missing_information", "description", [])
     # The initial collector adds evidence to human review, never queues AI.

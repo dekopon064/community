@@ -11,7 +11,7 @@ export function homeColorNotice(outcome: unknown): string {
   }
 }
 const reasons: Record<string, { title: string; help: string }> = {
-  portal_facts_review: {title:'문화·체험 행사 정보를 확인해 주세요',help:'서울문화포털의 수집 정보입니다. 이번 연결은 사실 검토까지이며, AI 처리로 자동 전환하지 않습니다.'},
+  portal_facts_review: {title:'문화·체험 행사 정보를 확인해 주세요',help:'서울문화포털의 수집 정보입니다. 저장된 분류값과 원문 확인 사항을 확인한 뒤 AI 작업 대기에 등록하세요.'},
   portal_duplicate_suspected: {title:'기존 콘텐츠와 중복일 수 있습니다',help:'아래 비교 대상을 확인하세요. 축제 전체와 개별 예약, 다른 연도·회차는 같은 콘텐츠로 합치지 않습니다.'},
   portal_information_conflict: {title:'원문 정보가 서로 다릅니다',help:'아래 각 출처의 값을 비교해 주세요. 임의로 하나를 선택하지 않았습니다.'},
   portal_missing_information: {title:'필요한 정보가 없습니다',help:'아래 누락된 항목을 공식 상세 페이지에서 확인해 주세요.'},

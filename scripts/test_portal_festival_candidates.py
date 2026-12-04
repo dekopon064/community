@@ -1,0 +1,185 @@
+"""Reviewed festival -> queue -> private candidate -> operator publication, isolated local PostgreSQL."""
+import json
+import socket
+from concurrent.futures import ThreadPoolExecutor
+from pathlib import Path
+from unittest.mock import patch
+from uuid import uuid4
+
+from test_culture_portal import html, URL, assess
+from test_initial_classification_queue import BASE
+from ingest.connectors.seoul_culture_portal import parse_detail
+from test_seoul_culture_external_links_sql import CONTAINER, docker, literal
+from ingest.pc_worker_existing import ExistingWorkers
+from ingest.program_ai import ProgramAIAdapter
+
+ROOT = Path(__file__).resolve().parents[1]
+MIGRATIONS = ROOT / 'supabase/migrations'
+ACTOR = str(uuid4())
+
+
+def main():
+    meta = json.loads(docker(['inspect', CONTAINER]))[0]
+    assert meta['HostConfig']['NetworkMode'] == 'none' and meta['State']['Running']
+    assert not meta['HostConfig']['Binds'] and not meta['HostConfig']['PortBindings']
+    assert meta['Config']['Labels']['machimoa.purpose'] == 'saved-count-sql-validation'
+    assert json.loads(docker(['context','inspect']))[0]['Endpoints']['docker']['Host']=='npipe:////./pipe/dockerDesktopLinuxEngine'
+    # Historical isolated schema shared with the existing initial-classification queue regression.
+    db = 'portal_candidate_fixture_' + uuid4().hex[:12]
+    schema = docker(['exec', CONTAINER,'pg_dump','-U','postgres','-d',BASE,
+                     '--schema-only','--schema=public','--schema=machimoa_review'])
+    docker(['exec',CONTAINER,'createdb','-U','postgres',db])
+
+    def sql(q):
+        return docker(['exec','-i',CONTAINER,'psql','-XqAt','-U','postgres','-d',db,'-v','ON_ERROR_STOP=1'],q)
+
+    def rpc(name,*args):
+        return json.loads(sql('begin;set local role service_role;select to_jsonb(public.' + name +
+                              '(' + ','.join(map(literal,args)) + '));commit;'))
+
+    def rejected(fn,reason):
+        try:
+            fn()
+        except RuntimeError as e:
+            assert reason in str(e), str(e)
+        else:
+            raise AssertionError('Expected ' + reason)
+
+    sql(schema.replace('CREATE SCHEMA public;', '-- existing public'))
+    for prefix in ['20261012153524','20261104004126','20261104031651','20261117102024','20261117114500','20261117114501',
+                   '20261124150000','20261125032553','20261125073000','20261125073001','20261126060135','20261126142306','20261127045726','20261130074830','20261201101700','20261202115533']:
+        sql(next(MIGRATIONS.glob(prefix+'_*')).read_text(encoding='utf8'))
+    sql("update machimoa_review.ingest_sources set enabled=true where source_id='seoul_culture_portal'")
+    run = sql("select run_id from public.start_ingest_run('seoul_culture_portal',3600)")
+    page = html(hours='15:00~19:30',alt='전체 행사 15:00~19:30 탱고 체험 15:30~17:30 본 공연 18:00~19:30').replace('2026-11-14 ~ 2026-11-15','2026-12-05 ~ 2026-12-05')
+    page=page.replace('서울 구로구 잔디광장','용산아트홀').replace('합성 문화 행사 160138','[용산문화재단] 2026 문화교류 페스티벌 [안녕(Hola)!, 아르헨티나]')
+    event = parse_detail(page,URL.replace('160138','160276'))
+    review=assess(event)
+    # The first collection recorded additional poster times as a conflict.
+    review['issues'].append(dict(code='portal_information_conflict',field='hours',
+        evidence=['15:00~19:30',next(e['value'] for e in event['evidence'] if e['origin']=='image_alt_unverified')]))
+    review['reasons'].append('portal_information_conflict')
+    sid = rpc('observe_culture_portal_event',run,event,review)['sourceItemId']
+    detail = lambda:rpc('admin_review_classification_detail',sid)
+    first=detail()
+    draft=first['drafts']['event']
+    facts,filters=draft['facts'],draft['filters']
+    facts.update(delivery='offline',eventStart='2026-12-05',eventEnd='2026-12-05')
+    known=lambda v:{'status':'known','value':v}
+    filters.update(topic=known('festival_exchange'),
+        location=known({'scope':'specific','venues':[{'province':'11','district':None,'facility':'','address':''}]}))
+    day={'value':'2026-12-05','precision':'day'}
+    filters['schedule']=known({'kind':'continuous','occurrences':[{'start':day,'end':day}],'recurrence':None})
+    filters.setdefault('foreignerProgram',{'status':'not_applicable','value':None})
+    saved=rpc('admin_review_reclassify',sid,first['revision'],first['version'],0,facts,filters,'기존 입력',ACTOR)
+    assert saved['classificationVersion']==1 and not saved['ready']
+    sql(next(MIGRATIONS.glob('20261204090000_*')).read_text(encoding='utf8'))
+    saved=detail()
+    rev=saved['revision']
+    def confirm(d):
+        return rpc('admin_confirm_portal_festival',sid,rev,d['version'],1,d['sourceReasons'],'15:00~19:30',
+                   '탱고 체험 15:30~17:30\n본 공연 18:00~19:30',ACTOR)
+    rejected(lambda:confirm(saved),'portal_permission_required')
+    sql("update machimoa_review.ingest_sources set permission_status='approved_noncommercial' where source_id='seoul_culture_portal'")
+    before=detail()
+    assert rpc('admin_review_ai_queue',0,25,'{}')['items']==[]
+    native=rpc('admin_review_detail','facts',sid)
+    rejected(lambda:rpc('admin_confirm_portal_festival',sid,rev,before['version'],1,[],'','',ACTOR),'festival_review_incomplete')
+    def race(_):
+        try:return confirm(before)
+        except RuntimeError as e:
+            assert 'classification_conflict' in str(e);return None
+    with ThreadPoolExecutor(max_workers=2) as pool:
+        results=list(pool.map(race,range(2)))
+    ready,=[r for r in results if r is not None]
+    assert len(results)==2 and detail()==ready
+    assert ready['ready'] and ready['classificationVersion']==1 and ready['facts']==saved['facts'] and ready['filters']==saved['filters']
+    rejected(lambda:confirm(before),'classification_conflict')
+    rows=rpc('admin_review_ai_queue',0,25,'{}')['items']
+    assert len(rows)==1 and rows[0]['sourceItemId']==sid and rows[0]['classificationVersion']==1
+    assert sid not in [r['id'] for r in rpc('admin_review_list','facts',0,25)]
+    queue_review=rpc('admin_ai_queue_review_detail',rows[0]['jobId'])
+    assert queue_review['review']['source']['name']=='seoul_culture_portal'
+    # A fact edit before the first claim must retain the same job identity;
+    # rolling back this scenario leaves the legacy v1 sample for generation.
+    edited_note_args=','.join(map(literal,[sid,rev,ready['version'],1,facts,filters,'입력 재확인',ACTOR]))
+    second=sql("begin;select public.admin_review_reclassify("+edited_note_args+");"
+        +"select public.admin_confirm_portal_festival("+literal(sid)+","+literal(rev)+",d->>'version',2,d->'sourceReasons','15:00~19:30','',"+literal(ACTOR)+") from public.admin_review_classification_detail("+literal(sid)+") d;"
+        +"select id from machimoa_review.processing_jobs where processing_stage='ai_enrichment' and status='queued';rollback;")
+    assert second.splitlines()[-1]==rows[0]['jobId']
+    changed=parse_detail(page.replace('5,000원','7,000원'),URL.replace('160138','160276'))
+    q=','.join(map(literal,[run,changed,assess(changed)]))
+    changed_result=sql("begin;select public.observe_culture_portal_event("+q+");select public.claim_queued_classification_no_retry("+','.join(map(literal,[rows[0]['jobId'],sid,rev,1,'stale-fixture',300]))+");rollback;")
+    assert changed_result.splitlines()[-1]=='[]'
+    for role in ['anon','authenticated']:
+        assert sql("select has_function_privilege('"+role+"','public.admin_confirm_portal_festival(uuid,text,text,bigint,jsonb,text,text,uuid)','execute')")=='f'
+    print('PASS permission gate, saved facts preserved, review -> queue exactly once; no AI on save',flush=True)
+    browser_data=dict(before=before,ready=ready,native=native,queued=rows[0],queueReview=queue_review)
+    events=[]
+    class Pro:
+        def summarize_program_ko(self,body,url,*,title):
+            events.append('summary')
+            schedule=json.loads(body)['confirmedFestivalSchedule']
+            assert schedule['overall']=='15:00~19:30' and '탱고 체험 15:30~17:30' in schedule['sessions']
+            return '[한 줄 요약]\n문화교류 축제입니다.\n[주요 내용]\n탱고 체험과 본 공연이 열립니다.','success','fake-model'
+        def translate_ja(self,title,body):
+            events.append('translation')
+            assert '전체 행사 시간: 15:00~19:30' in body and '활동별 일정: 탱고 체험 15:30~17:30' in body
+            translation=body
+            for ko,ja in [('한 줄 요약','要約'),('일정 안내','日程案内'),('주요 내용','主な内容'),('문화교류 축제입니다.','文化交流の催しです。'),
+                          ('탱고 체험과 본 공연이 열립니다.','タンゴ体験と本公演があります。'),('전체 행사 시간','イベント全体の時間'),('개최 기간','開催期間'),
+                          ('활동별 일정','個別の回'),('탱고 체험','タンゴ体験'),('본 공연','本公演'),('진행 방식','実施形式'),('오프라인','会場')]:
+                translation=translation.replace(ko,ja)
+            return '2026 文化交流フェスティバル',translation,'success','fake-model'
+        def review_advice(self,stage,data):
+            assert stage=='candidate_quality' and data['facts']['festivalSchedule']['overall']=='15:00~19:30'
+            events.append('quality')
+            return {'rows':[]}
+        def close(self): pass
+    def invoke(name,params):
+        events.append(name)
+        parts=[k+'=> '+("'{}'::uuid[]" if k=='p_watch' else literal(v)) for k,v in params.items()]
+        try: res=sql('begin;set local role service_role;select to_jsonb(public.'+name+'('+','.join(parts)+'));commit;')
+        except RuntimeError as e:
+            print(name,str(e),flush=True)
+            raise
+        return json.loads(res) if res else None
+    adapter=ProgramAIAdapter(invoke)
+    adapter.quality_provider=Pro
+    worker=ExistingWorkers('fake',ai_context=lambda:(adapter,Pro(),lambda:None))
+    result=worker({'kind':'ai','limit':1,'source':'all'})
+    assert result['counts'].get('completed')==1,(result,events)
+    assert events.count('summary')==events.count('translation')==1
+    cid=sql("select id from machimoa_review.curation_candidates where source='seoul_culture_portal' and review_status='pending'")
+    assert events.count('quality')==1 and events.count('assistance_finish')==1,events
+    assert cid and sql('select count(*) from public.curations')=='0'
+    candidate=rpc('admin_review_detail','candidates',cid)
+    assert '탱고 체험' in str(candidate) and 'タンゴ体験' in str(candidate)
+    from ingest.ai_errors import ValidationError
+    from ingest.translation_validation import validate_translation_fidelity
+    content=candidate['content']
+    swapped=content['contentJa'].replace('15:00~19:30','SWAP').replace('15:30~17:30','15:00~19:30').replace('SWAP','15:30~17:30')
+    try:
+        validate_translation_fidelity(content['titleKo'],content['contentKo'],content['titleJa'],swapped)
+    except ValidationError: pass
+    else: raise AssertionError('swapped whole-event and session times passed translation validation')
+    edited=dict(content)
+    edited['summaryKo']='문화교류 축제를 안내합니다.'
+    rpc('admin_review_save_candidate',cid,candidate['revision'],candidate['version'],edited,ACTOR)
+    candidate=rpc('admin_review_detail','candidates',cid)
+    assert candidate['status']=='pending' and candidate['content']==edited
+    folder=ROOT/'.next/cache'
+    folder.mkdir(parents=True,exist_ok=True)
+    (folder/'festival-candidate-fixture.json').write_text(json.dumps(browser_data,ensure_ascii=False),encoding='utf8')
+    posted=rpc('admin_review_publish',cid,candidate['revision'],candidate['version'],ACTOR)
+    assert posted['publishedId'] and sql('select count(*) from public.curations')=='1'
+    assert sql("select slug from public.curations where id="+literal(posted['publishedId']))=='culture-portal-160276'
+    assert rpc('claim_queued_classification_no_retry',rows[0]['jobId'],sid,rev,1,'duplicate-fixture',300)==[]
+    assert sql('select count(*) from machimoa_review.curation_candidates')=='1'
+    assert sql('select count(*) from machimoa_review.review_classifications')=='1'
+    print('PASS existing PC AI button, bilingual private candidate, operator approval and local publication',flush=True)
+
+
+if __name__=='__main__':
+    with patch.object(socket.socket,'connect',side_effect=AssertionError('network forbidden')):
+        main()

@@ -9,7 +9,7 @@ const root=fileURLToPath(new URL('../',import.meta.url));
 let states=[],refs=[],cursor=0,rc=0,effects=[];
 const fakeReact={...React,useState(initial){const i=cursor++;if(!(i in states))states[i]=typeof initial==='function'?initial():initial;return[states[i],v=>states[i]=typeof v==='function'?v(states[i]):v];},useRef(v){return refs[rc++]??={current:v};},useEffect(fn){effects.push(fn);}};
 const cache=new Map();
-function load(name){const file=path.resolve(root,name);if(cache.has(file))return cache.get(file);const out={};cache.set(file,out);new Function('require','exports',ts.transpileModule(fs.readFileSync(file,'utf8'),{compilerOptions:{module:ts.ModuleKind.CommonJS,jsx:ts.JsxEmit.ReactJSX,target:ts.ScriptTarget.ES2022}}).outputText)(s=>{if(s.endsWith('.css'))return {};if(s==='react')return fakeReact;if(s==='next/link')return{default:()=>null};if(s.startsWith('@/')||s.startsWith('.')){const t=s.startsWith('@/')?path.join(root,s.slice(2)):path.resolve(path.dirname(file),s);for(const x of ['.ts','.tsx',''])if(fs.existsSync(t+x))return load(path.relative(root,t+x));}return require(s);},out);return out;}
+function load(name){const file=path.resolve(root,name);if(file.endsWith('.json'))return {default:JSON.parse(fs.readFileSync(file,'utf8'))};if(cache.has(file))return cache.get(file);const out={};cache.set(file,out);new Function('require','exports',ts.transpileModule(fs.readFileSync(file,'utf8'),{compilerOptions:{module:ts.ModuleKind.CommonJS,jsx:ts.JsxEmit.ReactJSX,target:ts.ScriptTarget.ES2022}}).outputText)(s=>{if(s==='./ReviewAssistance')return {useAdvice:()=>[],FactAdvice:()=>null};if(s.endsWith('.css'))return {};if(s==='react')return fakeReact;if(s==='next/link')return{default:()=>null};if(s.startsWith('@/')||s.startsWith('.')){const t=s.startsWith('@/')?path.join(root,s.slice(2)):path.resolve(path.dirname(file),s);for(const x of ['.ts','.tsx',''])if(fs.existsSync(t+x))return load(path.relative(root,t+x));}return require(s);},out);return out;}
 let checks=0;const ok=v=>{assert.ok(v);checks++;},eq=(a,b)=>{assert.deepEqual(a,b);checks++;},fails=fn=>{assert.throws(fn);checks++;};
 const {classificationCommand,classificationDraft,classificationDetail,classificationMissing,classificationFilters,classificationFilterFacts,classificationMatches,classificationApplyCommand,classificationSelection,classificationConfirmationNote}=load('app/lib/review/classification.ts');
 const {classificationRequest}=load('app/lib/review/classification-handler.ts');
@@ -161,9 +161,9 @@ try{
  ok(!text(render()).includes('대상 지역의 원문 근거'));eq(states[1].scope,'unknown');eq(flowWrites,0);
  // Opening from a reason uses the same lock as the header action.
  states[3]=false;states[13]=true;
- render().props.onClick({target:{closest:()=>true}});eq(states[3],false);
+ nodes(render()).find(n=>n?.props?.['aria-label']==='공통 카테고리 검토').props.onClick({target:{closest:()=>true}});eq(states[3],false);
  states[13]=false;states[10]=true;
- render().props.onClick({target:{closest:()=>true}});eq(states[3],false);
+ nodes(render()).find(n=>n?.props?.['aria-label']==='공통 카테고리 검토').props.onClick({target:{closest:()=>true}});eq(states[3],false);
  const spaceNews=classificationFilters('youth_space',null);spaceNews.spaceKind={status:'known',value:'news'};spaceNews.location={status:'not_applicable',value:null};
  eq(classificationMissing({...fullProgram.facts,category:'youth_space',deadlineKind:'',deadlineOn:'',scope:'nationwide',evidence:'합성 전국 이용 근거'},spaceNews),[]);
  eq(classificationMissing({...fullProgram.facts,category:'youth_space',deadlineKind:'',deadlineOn:''},spaceNews),['scope']);

@@ -28,6 +28,25 @@ export function portalSource(review:PortalReview, body:string) {
   return {posters:[...posters],body:other.join('\n\n')};
 }
 
+// Prefill only a single whole span and explicitly named session spans. Keep the
+// original poster accessible when punctuation, order or scope is ambiguous.
+export function festivalHours(review:PortalReview, body:string) {
+  const hours = [...new Set(review.festival?.fields.filter(f=>f.field==='hours').map(f=>f.value.trim()))];
+  const span = /(?<!\d)(?:[01]?\d|2[0-3]):[0-5]\d\s*[~～–-]\s*(?:[01]?\d|2[0-3]):[0-5]\d(?!\d)/g;
+  const overall = hours.length===1 && hours[0].match(span)?.[0]===hours[0] ? hours[0] : '';
+  const sessions = new Set<string>();
+  for (const poster of portalSource(review,body).posters) {
+    let start = 0;
+    for (const match of poster.matchAll(span)) {
+      const prefix=poster.slice(start,match.index).trim();
+      const label=/(?:^|[\n|;•·])\s*([가-힣A-Za-z][가-힣A-Za-z ·]{0,35}(?:공연|체험|회차|수업|워크숍|상영|해설|강연|프로그램))\s*[:：]?$/.exec(prefix);
+      if(label) sessions.add(label[1].trim()+' '+match[0]);
+      start=match.index+match[0].length;
+    }
+  }
+  return {overall,sessions:[...sessions].join('\n')};
+}
+
 function excerpt(value:string, index=0, before=38, after=72) {
   const start = Math.max(0,index-before), end = Math.min(value.length,index+after);
   return (start?'…':'') + value.slice(start,end).trim() + (end<value.length?'…':'');

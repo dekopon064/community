@@ -7,7 +7,7 @@ import {failureText} from "@/app/lib/review/presentation";
 import {secondaryButton} from "./ReviewEditors";
 import AiQueueReview from './AiQueueReview';
 import type {AiReview} from '@/app/lib/review/ai-review';
-const sources={youthcenter_policy:"온통청년 정책",youthcenter_content:"온통청년 콘텐츠",seoul_reservation:"서울 공공서비스예약",myseoul_program:"마이서울플러스"};
+const sources={youthcenter_policy:"온통청년 정책",youthcenter_content:"온통청년 콘텐츠",seoul_reservation:"서울 공공서비스예약",myseoul_program:"마이서울플러스",seoul_culture_portal:"서울문화포털"};
 function time(value:string){return new Intl.DateTimeFormat("ko-KR",{timeZone:"Asia/Seoul",dateStyle:"medium",timeStyle:"short"}).format(new Date(value));}
 export default function AiQueuePanel({active,onBusy,onReview,onChanged,execution,movedSourceIds}:{active:boolean;onChanged?:()=>void;onBusy:(blocked:boolean)=>void;onReview:(item:AiReview)=>void;execution?:ReactNode;movedSourceIds?:string[]}){
  const [selected,setSelected]=useState<string|null>(null),[detailBlocked,setDetailBlocked]=useState(false);

@@ -64,6 +64,7 @@ class ExistingWorkers:
                 from ingest.program_ai import process_seoul_program_job
                 workers = {
                     'seoul_program_v1': (process_seoul_program_job, 'summarize_program_ko'),
+                    'portal_festival_v1': (None, 'summarize_program_ko'),
                     'myseoul_program_v1': (process_myseoul_job, 'summarize_myseoul_ko'),
                 }
                 if any(source['ai'] != 'review_only' and source['ai'] not in workers for source in SOURCES.values()):
@@ -136,6 +137,8 @@ class ExistingWorkers:
                         classification_version=item['classificationVersion'],queued_job_id=item['jobId'],
                         summarize_ko=getattr(provider,summarize),translate_ja=provider.translate_ja,
                         worker_id='pc-ai-'+uuid4().hex,no_retry=True)
+                if run is None:
+                    raise ValueError("classification_version_required")
                 return run(adapter,source_item_id=item['sourceItemId'],revision=item['revision'],
                     summarize_ko=getattr(provider,summarize),translate_ja=provider.translate_ja,worker_id='pc-ai-'+uuid4().hex,
                     no_retry=True)

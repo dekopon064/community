@@ -348,7 +348,7 @@ class ExistingWorkerTests(unittest.TestCase):
 
     def test_mixed_failure_policy_keeps_terminal_continue_and_global_stop(self):
         from ingest.program_ai import ProgramAIAdapter
-        rows=[dict(sourceName=source,status='queued',currentRevision=True,leaseState='none',retryCount=0,nextRetryAt=None,sourceItemId=str(uuid4()),revision='a'*64) for source in SOURCES]
+        rows=[dict(sourceName=source,status='queued',currentRevision=True,leaseState='none',retryCount=0,nextRetryAt=None,sourceItemId=str(uuid4()),revision='a'*64) for source in ('seoul_reservation','myseoul_program')]
         def result(**change):return SimpleNamespace(**dict(completed=0,failed=0,retried=0,state_unknown=0,status='processed',failure_scope=None)|change)
         class Provider:
             def __init__(self):self.released=0

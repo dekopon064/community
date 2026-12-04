@@ -23,6 +23,7 @@ export type ClassificationDetail = {
   id: string; revision: string; version: string; classificationVersion: number; active: boolean;
   category: Category; facts: Facts; filters: ContentFilters | null; note: string;
   editable: boolean; ready: boolean; reasons: string[]; sourceReasons: string[];
+  portalQueueAllowed?: boolean;
   suggestedCategory?: 'event';
   drafts?: Partial<Record<Category, {facts: Facts; filters: ContentFilters | null}>>;
   publication?: {version:string; category:Category; content:CandidateContent; applied:boolean} | null;
@@ -143,6 +144,18 @@ export function classificationMissing(f: Facts, filters: ContentFilters | null):
   } else if (filters !== null) missing.push('filters');
   return [...new Set(missing)];
 }
+export function festivalReviewCommand(raw: unknown) {
+  const o = object(raw);
+  if (Object.keys(o).sort().join(',') !== 'action,classificationVersion,overall,reasons,revision,sessions,version'
+    || o.action !== 'confirm_festival' || !hash(o.revision) || !hash(o.version)
+    || !Number.isSafeInteger(o.classificationVersion) || Number(o.classificationVersion) < 1
+    || !Array.isArray(o.reasons) || o.reasons.length > 32 || !o.reasons.every(v=>typeof v === 'string' && /^portal_[a-z_]+$/.test(v))
+    || typeof o.overall !== 'string' || o.overall.length > 500 || typeof o.sessions !== 'string' || o.sessions.length > 2000)
+    throw new ReviewFailure('invalid_input');
+  return {revision:o.revision, version:o.version, classificationVersion:Number(o.classificationVersion),
+    reasons:o.reasons as string[], overall:o.overall.trim(), sessions:o.sessions.trim()};
+}
+
 export function classificationCommand(raw: unknown) {
   const o = object(raw);
   if (Object.keys(o).sort().join(',') !== 'classificationVersion,facts,filters,note,revision,version'
@@ -177,6 +190,7 @@ export function classificationDetail(raw: unknown, id: string): ClassificationDe
       }
     }
     return { id, revision:o.revision, version:o.version, classificationVersion:Number(o.classificationVersion), active:o.active,
+      ...(typeof o.portalQueueAllowed === "boolean" ? {portalQueueAllowed:o.portalQueueAllowed} : {}),
       category:facts.category, facts, filters, note:o.note, editable:o.editable, ready:o.ready, reasons:o.reasons as string[], sourceReasons:o.sourceReasons as string[],...(publication?{publication}:{}), ...(drafts?{drafts}:{}) };
   } catch { throw new ReviewFailure('unavailable'); }
 }

@@ -17,7 +17,7 @@
     "id": "seoul_culture_portal",
     "label": "서울문화포털",
     "collector": "culture_portal_v1",
-    "ai": "review_only",
-    "collectionHint": "종료되지 않은 축제 전체 목록 확인 후 20건씩 연속 처리, 문화·체험 검토용 수집 (AI 자동 연결 없음)"
+    "ai": "portal_festival_v1",
+    "collectionHint": "종료되지 않은 축제 전체 목록 확인 후 20건씩 연속 처리, 문화·체험 검토용 수집 (사실 확인 후 AI 대기 등록)"
   }
 ]

@@ -169,9 +169,17 @@ class PortalTests(unittest.TestCase):
     def test_disabled_source_no_http(self):
         f=Fake();orig=f.rpc;f.rpc=lambda n,a:[dict(skipped=True,skip_reason='source_disabled')] if n=='start_ingest_run' else orig(n,a)
         self.assertEqual(f.run()['status'],'skipped');self.assertEqual(f.http_calls,[])
-    def test_collection_catalog_does_not_expand_ai_sources(self):
+    def test_separate_whole_and_named_program_hours(self):
+        def issues(poster):
+            return [i['field'] for i in assess(event(hours='15:00~19:30',alt=poster))['issues']]
+        self.assertNotIn('hours',issues('전체 행사 15:00~19:30 탱고 체험 15:30~17:30 본 공연 18:00~19:30'))
+        for poster in ['전체 행사 14:00~19:30 탱고 체험 15:30~17:30','전체 행사 15:00~19:30 변경 14:00~18:00',
+                       '전체 행사 15:00~19:30 15:30~17:30','전체 행사 15:00~19:30 본 공연 20:00~21:30']:
+            self.assertIn('hours',issues(poster))
+
+    def test_catalog_uses_reviewed_festival_worker(self):
         from ingest.pc_worker_sources import SOURCES,collection_sources
-        self.assertIn(SOURCE,collection_sources('all'));self.assertEqual(SOURCES[SOURCE]['ai'],'review_only')
+        self.assertIn(SOURCE,collection_sources('all'));self.assertEqual(SOURCES[SOURCE]['ai'],'portal_festival_v1')
     def test_cli_default_does_not_load_credentials(self):
         import run_culture_portal_collect
         self.assertEqual(run_culture_portal_collect.main(['--project-ref','a'*20],execute=lambda x:self.fail('must not execute')),0)
