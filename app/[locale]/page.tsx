@@ -6,6 +6,7 @@ import HomeExperience from "@/app/components/HomeExperience";
 import { homeItems, type HomeSections } from "@/app/lib/homePresentation";
 import { cultureContext, isSeoulCulture, settlementArticles, weeklyOutings } from "@/app/lib/homeEditions";
 import { selectHomeContent } from "@/app/lib/homeSelection";
+import { publicOrigin } from "@/app/lib/publicUrls";
 import { todayKst } from "@/app/lib/applicationDeadlineDisplay";
 import { fetchLocalizedCurations } from "@/app/lib/curations";
 import { supabase } from '@/app/lib/supabase';
@@ -14,6 +15,14 @@ import { readHomePins } from '@/app/lib/home-featured/public-read';
 
 // Keep publication visibility; compute all home selections at one request time.
 export const dynamic = "force-dynamic";
+
+const websiteJsonLd = {
+  "@context": "https://schema.org",
+  "@type": "WebSite",
+  name: "마치모아",
+  alternateName: ["マチモア", "Machimoa"],
+  url: `${publicOrigin}/`,
+};
 
 export async function generateMetadata({ params }: PageProps<"/[locale]">): Promise<Metadata> {
   const { locale } = await params;
@@ -24,7 +33,15 @@ export async function generateMetadata({ params }: PageProps<"/[locale]">): Prom
 export default async function Home({ params }: { params: Promise<{ locale: string }> }) {
   const { locale } = await params;
   setRequestLocale(locale);
-  return <Suspense fallback={<PublicCardsLoading />}><HomeContents locale={locale} /></Suspense>;
+  return (
+    <>
+      <script
+        type="application/ld+json"
+        dangerouslySetInnerHTML={{ __html: JSON.stringify(websiteJsonLd).replace(/</g, "\\u003c") }}
+      />
+      <Suspense fallback={<PublicCardsLoading />}><HomeContents locale={locale} /></Suspense>
+    </>
+  );
 }
 
 async function HomeContents({ locale }: { locale: string }) {
