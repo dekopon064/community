@@ -6,7 +6,8 @@ import {DraftEvidence,ReviewFieldEvidence} from './ReviewEditors';
 import type {Offer} from '@/app/lib/review/assistance-facts';
 import {applyFactOffers} from '@/app/lib/review/assistance-facts';
 import CulturePortalReview from './CulturePortalReview';
-import {festivalHours} from '@/app/lib/review/portalReading';
+import {festivalFactFields,festivalConfirmable,initialFestivalSchedule,sameFestivalValues} from '@/app/lib/review/festivalFactFields';
+import {portalQuestions} from '@/app/lib/review/portalQuestions';
 import type {PortalContext} from './CulturePortalReview';
 import {festivalDraft} from '@/app/lib/review/festivalDraft';
 import type {Category,Facts,CandidateContent,FestivalEvidence} from '@/app/lib/review/contracts';
@@ -31,7 +32,29 @@ function initialDraft(item:ClassificationDetail) {
   const category = item.category || item.suggestedCategory;
   return !item.active&&category?classificationSelection(item,item.facts,item.filters,category):{facts:item.facts,filters:item.filters};
 }
-export default function ClassificationPanel({id,disabled,onBlocked,onActive,onSaved,reference,overview,sourceReasonLabel,compactReference=false,festival,portal,onFestivalQueued}:{onFestivalQueued?:()=>void;portal?:PortalContext;festival?:FestivalEvidence;id:string;disabled:boolean;onBlocked:(v:boolean)=>void;onActive:(v:boolean)=>void;onSaved?:()=>Promise<void>;reference?:ReactNode;overview?:ReactNode;sourceReasonLabel?:(code:string)=>string;compactReference?:boolean}) {
+// Associate the workspace's existing submit button with the currently editable form.
+function FestivalSaveTarget({target,onChange}:{target:string|null;onChange?:(id:string|null)=>void}){
+  useEffect(()=>{onChange?.(target);return ()=>onChange?.(null);},[target,onChange]);
+  return null;
+}
+
+function FestivalAnswer({field,value,disabled,onChange}:{field:ReturnType<typeof festivalFactFields>[number];value:string;disabled:boolean;onChange:(v:string)=>void}){
+  const [manual,setManual]=useState(false);
+  const options=field.options;
+  const custom=manual||Boolean(value&&!options.some(opt=>opt.value===value));
+  return <fieldset disabled={disabled} className="mt-2 space-y-2">
+    <legend className="font-semibold">{field.label}</legend>
+    {options.map(option=><label key={option.value} className="flex min-h-11 items-center gap-2">
+      <input type="radio" name={field.key} checked={!custom&&value===option.value} onChange={()=>{setManual(false);onChange(option.value);}}/>
+      <span>{option.value} <small>· {option.source}</small></span>
+    </label>)}
+    {custom ? <label className="block">직접 입력 · {field.label}<input className={fieldClass} autoFocus={manual} value={value} maxLength={500} onChange={e=>onChange(e.target.value)}/></label>
+    : <button type="button" className="min-h-11 underline" onClick={()=>{setManual(true);if(value)onChange('');}}>{options.length?'다른 값 입력':'확인한 값 입력'}</button>}
+    {(custom||value)&&<button type="button" className="ml-3 min-h-11 underline" onClick={()=>{setManual(false);onChange('');}}>미확인으로 남기기</button>}
+  </fieldset>;
+}
+
+export default function ClassificationPanel({id,disabled,onBlocked,onActive,onSaved,reference,overview,sourceReasonLabel,compactReference=false,festival,portal,onFestivalQueued,onFestivalSaveTarget}:{onFestivalSaveTarget?:(id:string|null)=>void;onFestivalQueued?:()=>void;portal?:PortalContext;festival?:FestivalEvidence;id:string;disabled:boolean;onBlocked:(v:boolean)=>void;onActive:(v:boolean)=>void;onSaved?:()=>Promise<void>;reference?:ReactNode;overview?:ReactNode;sourceReasonLabel?:(code:string)=>string;compactReference?:boolean}) {
   const[item,setItem]=useState<ClassificationDetail|null>(null),[facts,setFacts]=useState<Facts|null>(null),[filters,setFilters]=useState<ContentFilters|null>(null);
   const advice=useAdvice<Offer>('facts',id,item?.version??'');
   const[opened,setOpened]=useState(false),[busy,setBusy]=useState(false),[error,setError]=useState(''),[notice,setNotice]=useState(''),[note,setNote]=useState('');
@@ -46,30 +69,47 @@ export default function ClassificationPanel({id,disabled,onBlocked,onActive,onSa
   const[rowEdit,setRowEdit]=useState<{key:string;facts:Facts;filters:ContentFilters|null;version:string;pending:boolean;error:string}|null>(null);
   const rowEditKey=rowEdit?.key;
   const rowEditing=rowEdit!==null;
-  const [schedule]=useState(()=>portal?festivalHours(portal.review,portal.body):{overall:'',sessions:''});
+  const [schedule]=useState(()=>portal?initialFestivalSchedule(portal.review,portal.body):{overall:'',sessions:''});
   const [overall,setOverall]=useState(schedule.overall),[sessions,setSessions]=useState(schedule.sessions);
-  const [confirmed,setConfirmed]=useState<string[]>([]);
-  const [festivalDirty,setFestivalDirty]=useState(false);
-  const festivalAttempt=useRef<{revision:string;classificationVersion:number}|null>(null);
+  const [values,setValues]=useState<Record<string,string>>({});
+  const baselineSchedule=item?.portalProgress??schedule;
+  const festivalDirty=overall!==baselineSchedule.overall||sessions!==baselineSchedule.sessions||
+    !sameFestivalValues(Object.fromEntries(Object.entries(values).filter(([,v])=>v.trim())),item?.portalProgress?.values??{});
+  const festivalAttempt=useRef<{revision:string;classificationVersion:number;finish:boolean;draft:NonNullable<ClassificationDetail['portalProgress']>}|null>(null);
   // This panel is keyed by item ID and review version. Same-version parent renders must preserve edits.
   const [source] = useState(festival);
   const initial = item?.suggestedCategory ? initialDraft(item) : item;
   const dirty=Boolean(opened&&item&&initial&&(JSON.stringify(facts)!==JSON.stringify(initial.facts)||JSON.stringify(filters)!==JSON.stringify(initial.filters)||note!==item.note||pending));
-  useEffect(()=>{const c=new AbortController();request(id,undefined,c.signal).then(record=>{if(c.signal.aborted)return;const next=festivalDraft(record,source);const selected=initialDraft(next);setItem(next);setFacts(selected.facts);setFilters(selected.filters);setNote(next.note);if(!next.category)setOpened(true);onActive(next.active);}).catch(e=>{if(!c.signal.aborted)setError(failureText[e.code]??'분류 상태를 불러오지 못했습니다.');});return()=>c.abort();},[id,onActive,source]);
+  useEffect(()=>{const c=new AbortController();request(id,undefined,c.signal).then(record=>{if(c.signal.aborted)return;const next=festivalDraft(record,source);const selected=initialDraft(next);setItem(next);setFacts(selected.facts);setFilters(selected.filters);setNote(next.note);
+    if(next.portalProgress){setValues(next.portalProgress.values);setOverall(next.portalProgress.overall);setSessions(next.portalProgress.sessions);}
+    if(!next.category)setOpened(true);onActive(next.active);}).catch(e=>{if(!c.signal.aborted)setError(failureText[e.code]??'분류 상태를 불러오지 못했습니다.');});return()=>c.abort();},[id,onActive,source]);
   useEffect(()=>{onBlocked(busy||opened||publicOpened||festivalDirty);return()=>onBlocked(false);},[busy,opened,publicOpened,festivalDirty,onBlocked]);
   useEffect(()=>{onActive(Boolean(item?.active||opened));},[item?.active,opened,onActive]);
   useEffect(()=>{if(!dirty&&!publicOpened&&!rowEditing&&!festivalDirty)return;const warn=(e:BeforeUnloadEvent)=>{e.preventDefault();e.returnValue='';};window.addEventListener('beforeunload',warn);return()=>window.removeEventListener('beforeunload',warn);},[dirty,publicOpened,rowEditing,festivalDirty]);
   useEffect(()=>{if(rowEditKey){const input=region.current?.querySelector<HTMLElement>(`[data-classification-row="${rowEditKey}"]`)?.querySelector<HTMLElement>('input,select,textarea');const optional=input?.closest<HTMLDetailsElement>('[data-optional-review-input]');if(optional)optional.open=true;input?.focus();}},[rowEditKey]);
-  function accept(next:ClassificationDetail){const selected=initialDraft(next);setItem(next);setFacts(selected.facts);setFilters(selected.filters);setNote(next.note);setPending(false);setUncertain(false);setEditing([]);setRowEdit(null);setEditorKey(k=>k+1);drafts.current={};onActive(next.active);}
+  function accept(next:ClassificationDetail){const selected=initialDraft(next);
+    festivalAttempt.current=null;
+    if(portal){
+      setValues(next.portalProgress?.values??{});
+      setOverall(next.portalProgress?.overall??schedule.overall);
+      setSessions(next.portalProgress?.sessions??schedule.sessions);
+    }
+    setItem(next);setFacts(selected.facts);setFilters(selected.filters);setNote(next.note);setPending(false);setUncertain(false);setEditing([]);setRowEdit(null);setEditorKey(k=>k+1);drafts.current={};onActive(next.active);}
   async function read(){if(sending.current)return;setBusy(true);try{const next=festivalDraft(await request(id),source);const sent=attempted.current;
     if(uncertain && festivalAttempt.current){
-      if(next.ready && next.revision===festivalAttempt.current.revision && next.classificationVersion===festivalAttempt.current.classificationVersion){
-        accept(next);setFestivalDirty(false);onFestivalQueued?.();
-      } else setError('대기 등록을 확인할 수 없습니다. 최신 작업 상태를 확인해 주세요.');
+      const draft=festivalAttempt.current.draft;
+      const matched=next.revision===festivalAttempt.current.revision && next.classificationVersion===festivalAttempt.current.classificationVersion &&
+        next.portalProgress && sameFestivalValues(draft.values,next.portalProgress.values) &&
+        draft.overall===next.portalProgress.overall && draft.sessions===next.portalProgress.sessions;
+      if(matched && !next.ready && !festivalAttempt.current.finish){
+        accept(next);setError('');setNotice('확인한 사실이 저장됐습니다. 남은 질문을 확인해 주세요.');
+      } else if(matched && next.ready && festivalAttempt.current.finish){
+        accept(next);onFestivalQueued?.();
+      } else setError('저장 결과를 확인할 수 없습니다. 최신 상태를 다시 확인해 주세요.');
       return;
     }
     if(uncertain&&appliedAttempt.current&&next.publication?.applied&&next.classificationVersion===appliedAttempt.current.classificationVersion&&JSON.stringify(next.publication.content)===JSON.stringify(appliedAttempt.current.content)){accept(next);setPublicOpened(false);setError('');setNotice('읽기 확인으로 이전 공개 재분류 적용 완료를 확인했습니다. 다시 쓰지 않았습니다.');if(onSaved){try{await onSaved();}catch{setNotice('읽기 확인으로 저장 완료를 확인했지만 기존 검토 화면을 갱신하지 못했습니다. 화면을 다시 확인해 주세요.');}}}
-    else if(uncertain&&sent&&classificationMatches(next,sent)){accept(next);setOpened(false);setError('');setNotice('읽기 확인으로 이전 분류 저장 완료를 확인했습니다. 새 저장·AI 실행은 하지 않았습니다.');if(onSaved){try{await onSaved();}catch{setNotice('읽기 확인으로 저장 완료를 확인했지만 기존 검토 화면을 갱신하지 못했습니다. 화면을 다시 확인해 주세요.');}}}
+    else if(uncertain&&sent&&classificationMatches(next,sent)){accept(next);setOpened(false);if(portal&&next.ready){onFestivalQueued?.();return;}setError('');setNotice('읽기 확인으로 이전 분류 저장 완료를 확인했습니다. 새 저장·AI 실행은 하지 않았습니다.');if(onSaved){try{await onSaved();}catch{setNotice('읽기 확인으로 저장 완료를 확인했지만 기존 검토 화면을 갱신하지 못했습니다. 화면을 다시 확인해 주세요.');}}}
     else{setItem(next);onActive(next.active);setPublicChecked(false);setNotice('현재 저장 상태를 확인했습니다. 입력은 유지했습니다. 최신 저장값과 보존한 입력을 다시 대조하세요. 최신 저장값을 사용하려면 입력 취소를 선택하세요.');}
   }catch(e){setError(e instanceof ReviewFailure?failureText[e.code]??'상태 확인 실패':'상태 확인 실패');}finally{setBusy(false);}}
   const compactLayout = compactReference && !opened && !publicOpened
@@ -84,14 +124,30 @@ export default function ClassificationPanel({id,disabled,onBlocked,onActive,onSa
   const editableFacts=(Object.keys(facts) as (keyof Facts)[]).filter(k=>k!=='category'&&(missing.includes(k)||editing.includes(k)||k==='regions'&&(missing.includes('scope')||editing.includes('scope'))||k==='deadlineOn'&&(missing.includes('deadlineKind')||editing.includes('deadlineKind')))&&!(facts.category==='program'&&['delivery','deadlineKind','deadlineOn'].includes(k))&&!(facts.category==='event'&&['eventStart','eventEnd'].includes(k)));
   const label=(k:string)=>k.startsWith('filter:')&&filters?reviewFilterLabel(filters,k.slice(7) as ReturnType<typeof classificationFields>[number]):factLabels[k as keyof Facts]??k;
   function jump(k:string){if(k==='category'){const select=region.current?.querySelector<HTMLSelectElement>('#classification-category');select?.focus();select?.scrollIntoView({block:'center'});return;}const node=region.current?.querySelector<HTMLElement>(k.startsWith('filter:')?`[data-filter-key="${k.slice(7)}"]`:`[id="classification-${k}"]`);if(!node){const details=region.current?.querySelector<HTMLDetailsElement>('[data-preserved-values]');if(details)details.open=true;openRow(k);return;}const optional=node.closest<HTMLDetailsElement>('[data-optional-review-input]');if(optional)optional.open=true;const control=node.matches('input,select,textarea')?node:(node.querySelector<HTMLElement>('input,select,textarea')??node.querySelector<HTMLElement>('button'));(control??node).focus();node.scrollIntoView({block:'center'});}
+  const reviewing=Boolean(source && item.active && item.editable && !item.ready && !opened && !missing.length);
+  const fields=portal?festivalFactFields(portal.review,portal.body,item):[];
+  const questions=portal && item.active ? fields : portal?portalQuestions(portal.review,portal.body,item.sourceReasons):[];
+  const outstanding=fields.filter(f=>!values[f.key]?.trim());
+  const wholeField=fields.find(f=>f.wholeHours);
+  const effectiveOverall=wholeField?(values[wholeField.key]??''):overall;
+  const needsHours=portal?.review.issues.some(i=>i.field==='hours') && !effectiveOverall.trim();
+  // Match the reason codes accepted by the final review RPC. A source change,
+  // for example, requires separate reconciliation even after its evidence was read.
+  const otherBlocker=item.sourceReasons.find(code=>!festivalConfirmable.has(code));
+  const canFinish=outstanding.length===0 && !needsHours && !otherBlocker;
   async function confirmFestival(){
-    if(!item || sending.current || portalLocked || opened || !source || item.ready || item.portalQueueAllowed!==true) return;
+    if(!item || sending.current || portalLocked || opened || !festivalDirty || !source || item.ready || item.portalQueueAllowed!==true) return;
     sending.current=true;setBusy(true);setError('');
-    festivalAttempt.current={revision:item.revision,classificationVersion:item.classificationVersion};
+    const identity={revision:item.revision,classificationVersion:item.classificationVersion};
+    const draft={values:Object.fromEntries(Object.entries(values).filter(([,v])=>v.trim()).map(([k,v])=>[k,v.trim()])),overall:effectiveOverall.trim(),sessions:sessions.trim()};
+    festivalAttempt.current={...identity,finish:canFinish,draft};
     try {
-      const next=await request(id,{action:'confirm_festival',...festivalAttempt.current,version:item.version,reasons:confirmed,overall,sessions});
-      if(!next.ready)throw new ReviewFailure('unavailable');
-      accept(next);setFestivalDirty(false);onFestivalQueued?.();
+      const next=await request(id,{...identity,version:item.version,action:'save_festival_facts',...draft});
+      if(next.ready!==canFinish||!next.portalProgress||!sameFestivalValues(draft.values,next.portalProgress.values)||
+        next.portalProgress.overall!==draft.overall||next.portalProgress.sessions!==draft.sessions)throw new ReviewFailure('unavailable');
+      accept(next);
+      if(next.ready)onFestivalQueued?.();
+      else setNotice('확인한 사실이 저장됐습니다. 남은 질문을 확인해 주세요.');
     } catch(e) {
       if(!(e instanceof ReviewFailure)||e.code==='unavailable')setUncertain(true);
       setError(e instanceof ReviewFailure?failureText[e.code]:'대기 등록 결과를 확인해 주세요.');
@@ -136,30 +192,38 @@ export default function ClassificationPanel({id,disabled,onBlocked,onActive,onSa
     </aside>;
   }
   return <DraftEvidence.Provider value={inlineAdvice}><section ref={region} className={compactLayout ?? "my-6 border-b border-info-rule pb-6"} aria-label="공통 카테고리 검토" aria-busy={busy} onClick={e=>{if((e.target as HTMLElement).closest('[data-classification-open]')&&!disabled&&!busy&&!rowEditing&&!publicOpened&&!uncertain&&item.editable){setOpened(true);requestAnimationFrame(()=>region.current?.querySelector<HTMLSelectElement>('#classification-category')?.focus());}}}>
+    {portal && source && <FestivalSaveTarget onChange={onFestivalSaveTarget}
+      target={opened&&(!item.active||dirty)&&!portalLocked&&!pending?'classification-form-'+id:
+        reviewing&&festivalDirty&&!portalLocked&&item.portalQueueAllowed===true?'festival-facts-'+id:null}/>}
     {portal&&<>
       <section aria-label="분류에 필요한 입력" className="mb-5"><h3 className="font-bold">분류에 필요한 입력</h3>
-        {missing.length ? <ul className="flex flex-wrap gap-x-4">{missing.map(k=><li key={k}><button type="button" className="min-h-11 underline underline-offset-4" disabled={portalLocked} onClick={()=>portalInput(k)}>{label(k)} 입력</button></li>)}</ul> : <p>현재 분류의 필수 입력이 채워졌습니다.</p>}
+        {missing.length ? <ul className="flex flex-wrap gap-x-4">{missing.map(k=><li key={k}><button type="button" className="min-h-11 underline underline-offset-4" disabled={portalLocked} onClick={()=>portalInput(k)}>{label(k)} 입력</button></li>)}</ul> : <p>분류 입력 완료{item.ready?' · 사실 확인 완료':` · 추가 입력 ${outstanding.length}건 남음`}</p>}
       </section>
-      <CulturePortalReview {...portal} reasons={item.sourceReasons} fieldAction={field=>{
+      <CulturePortalReview {...portal} reasons={item.sourceReasons} questions={questions} savedValues={item.portalProgress?.values} questionAction={key=>{
+        const field=fields.find(f=>f.key===key);
+        return field&&reviewing&&item.portalQueueAllowed===true&&<FestivalAnswer key={editorKey+'-'+key} field={field}
+          value={values[key]??''} disabled={portalLocked} onChange={value=>{setValues(old=>({...old,[key]:value}));}}/>;
+      }} fieldAction={field=>{
         const key=field==='period'&&facts.category==='event'?'filter:schedule':
           field==='venue'&&filters&&classificationFields(facts.category).includes('location')?'filter:location':null;
-        return key&&<button type="button" className="min-h-11 underline" disabled={portalLocked} onClick={()=>portalInput(key)}>{label(key)} {missing.includes(key)?'입력':'확인'}</button>;
+        return key&&<button type="button" className="min-h-11 underline" disabled={portalLocked||festivalDirty} onClick={()=>portalInput(key)}>{label(key)} {missing.includes(key)?'입력':'확인'}</button>;
       }}/>
-      {source && item.active && item.editable && !item.ready && !opened && !missing.length && <fieldset className="my-5 space-y-3" disabled={portalLocked}>
+      {reviewing && <form id={"festival-facts-"+id} onSubmit={e=>{e.preventDefault();void confirmFestival();}}><fieldset className="my-5 space-y-3" disabled={portalLocked}>
         <legend className="font-semibold">축제 사실 확인 마치기</legend>
         {item.portalQueueAllowed===false ? <p>수집원의 AI 처리·게시 권한을 확인해야 합니다. 기존에 저장한 분류와 입력값은 유지됩니다.</p>
         : <>
-          <label className="block">전체 행사 시간<input className={fieldClass} value={overall} maxLength={500} onChange={e=>{setOverall(e.target.value);setFestivalDirty(true);}}/></label>
-          <label className="block">세부 회차 · 활동명과 시간을 한 줄씩 입력<textarea className={fieldClass} value={sessions} maxLength={2000} onChange={e=>{setSessions(e.target.value);setFestivalDirty(true);}}/></label>
-          {item.sourceReasons.map(code=><label key={code} className="flex items-center gap-2"><input type="checkbox" checked={confirmed.includes(code)} onChange={e=>{setConfirmed(old=>e.target.checked?[...old,code]:old.filter(v=>v!==code));setFestivalDirty(true);}}/>{reasonText(code).title} · 확인 완료</label>)}
-          {festivalDirty&&<button type="button" className={secondaryButton} onClick={()=>{setOverall(schedule.overall);setSessions(schedule.sessions);setConfirmed([]);setFestivalDirty(false);}}>확인 입력 취소</button>}
-          <button type="button" className={primaryButton} disabled={item.portalQueueAllowed!==true||item.sourceReasons.some(r=>!r.startsWith('portal_')||!confirmed.includes(r))||(portal.review.issues.some(i=>i.field==='hours')&&!overall.trim())} onClick={confirmFestival}>사실 확인 완료 · AI 대기 등록</button>
+          {wholeField ? null : baselineSchedule.overall ? <p>전체 행사 시간 · {overall}</p> : <label className="block">전체 행사 시간<input className={fieldClass} value={overall} maxLength={500} onChange={e=>{setOverall(e.target.value);}}/></label>}
+          <details><summary className="cursor-pointer py-2 font-semibold">세부 일정 추가(선택)</summary>
+            <label className="block">세부 회차 · 활동명과 시간을 한 줄씩 입력<textarea className={fieldClass} value={sessions} maxLength={2000} onChange={e=>{setSessions(e.target.value);}}/></label>
+          </details>
+          {festivalDirty&&<button type="button" className={secondaryButton} onClick={()=>{setOverall(baselineSchedule.overall);setSessions(baselineSchedule.sessions);setValues(item.portalProgress?.values??{});setEditorKey(k=>k+1);}}>확인 입력 취소</button>}
+          <p>{otherBlocker?`추가 확인 필요 · ${reasonText(otherBlocker).title}. 저장 후 사람 검토에 유지됩니다.`:canFinish?(festivalDirty?'사실 저장·재평가를 누르면 AI 작업 대기로 이동합니다.':'필수 사실이 채워져 있습니다. 추가로 저장할 변경이 없습니다.'):needsHours?'전체 행사 시간을 확인해 주세요. 저장 후 사람 검토에 남습니다.':`추가 입력 ${outstanding.length}건이 남아 저장 후 사람 검토에 유지됩니다.`}</p>
         </>}
-      </fieldset>}
+      </fieldset></form>}
     </>}
     <div className="flex flex-wrap items-center justify-between gap-3"><p className="font-semibold">카테고리: {item.category?categories[item.category]:item.suggestedCategory?'행사 (공식 축제 목록 기본값)':'분류 확인 필요'}</p><button type="button" className={secondaryButton} disabled={disabled||busy||festivalDirty||publicOpened||rowEditing||!item.editable||opened&&dirty} onClick={()=>{setOpened(v=>!v);setError('');appliedAttempt.current=null;}}>{opened?'분류 변경 닫기':item.active?'분류·필수값 다시 확인':'분류 변경'}</button></div>
     {!item.editable&&<p className="mt-2 text-sm text-info-muted">처리 중이거나 제외된 항목입니다. 기존 처리 상태를 먼저 확인해 주세요.</p>}
-    {item.active&&!opened&&<p className="mt-3 leading-7 text-info-body">{item.ready?'새 분류의 사실·필터 확인을 마쳤습니다. 후보 처리는 별도 실행입니다.':portal&&source&&!missing.length?'원문의 확인 사항을 마치면 기존 AI 실행에서 처리할 수 있습니다.':'새 분류에 남은 확인사항이 있습니다. 분류·필수값을 다시 확인해 주세요.'}</p>}
+    {item.active&&!opened&&<p className="mt-3 leading-7 text-info-body">{item.ready?'새 분류의 사실·필터 확인을 마쳤습니다. 후보 처리는 별도 실행입니다.':portal&&source&&!missing.length?null:'새 분류에 남은 확인사항이 있습니다. 분류·필수값을 다시 확인해 주세요.'}</p>}
     {opened&&<div className="mt-5 space-y-6">
       <label className="block font-semibold">{mode==='initial'?'카테고리 확정':mode==='confirm'?'현재 카테고리 확인':'변경할 카테고리'}<select id="classification-category" className={fieldClass} value={facts.category} disabled={busy||uncertain||rowEdit!==null||Boolean(source&&pending)} form={`classification-form-${id}`} required onChange={e=>{
         const category=e.target.value as Category;
@@ -180,7 +244,7 @@ export default function ClassificationPanel({id,disabled,onBlocked,onActive,onSa
       apply={applySuggestions}/>}
     {!opened&&overview}
     <div key="review-reference">{reference}</div>
-    {opened&&<form id={`classification-form-${id}`} className="mt-5 space-y-6" onSubmit={async e=>{e.preventDefault();if(sending.current||disabled||pending||uncertain||rowEdit)return;setError('');setErrors({});let body;try{body=classificationCommand({revision:item.revision,version:item.version,classificationVersion:item.classificationVersion,facts,filters,note:classificationConfirmationNote(facts.category,note)});}catch(e){setError('새 분류의 필수 사실값을 확인해 주세요. 입력은 유지합니다.');if(e instanceof ReviewFailure)setErrors(e.fields);return;}attempted.current=body;appliedAttempt.current=null;sending.current=true;setBusy(true);try{const next=await request(id,body);accept(next);setOpened(false);if(onSaved){try{await onSaved();}catch{setNotice("분류 저장은 완료했지만 기존 검토 상태를 새로 읽지 못했습니다. 최신 상태를 다시 확인해 주세요.");return;}}setNotice(next.ready?'분류와 필수값을 함께 저장·재판정했습니다. AI는 실행하지 않았습니다.':'분류를 저장했습니다. 남은 사실 확인을 마쳐야 후보 처리가 가능합니다.');}catch(e){setError(e instanceof ReviewFailure?failureText[e.code]??'저장 결과를 확인하지 못했습니다.':'저장 결과를 확인하지 못했습니다.');if(!(e instanceof ReviewFailure)||e.code==='unavailable')setUncertain(true);}finally{sending.current=false;setBusy(false);}}}>
+    {opened&&<form id={`classification-form-${id}`} className="mt-5 space-y-6" onSubmit={async e=>{e.preventDefault();if(sending.current||disabled||pending||uncertain||rowEdit||(portal&&source&&item.active&&!dirty))return;setError('');setErrors({});let body;try{body=classificationCommand({revision:item.revision,version:item.version,classificationVersion:item.classificationVersion,facts,filters,note:classificationConfirmationNote(facts.category,note)});}catch(e){setError('새 분류의 필수 사실값을 확인해 주세요. 입력은 유지합니다.');if(e instanceof ReviewFailure)setErrors(e.fields);return;}festivalAttempt.current=null;attempted.current=body;appliedAttempt.current=null;sending.current=true;setBusy(true);try{const next=await request(id,body);accept(next);setOpened(false);if(portal&&next.ready){onFestivalQueued?.();return;}if(onSaved){try{await onSaved();}catch{setNotice("분류 저장은 완료했지만 기존 검토 상태를 새로 읽지 못했습니다. 최신 상태를 다시 확인해 주세요.");return;}}setNotice(next.ready?'분류와 필수값을 함께 저장·재판정했습니다. AI는 실행하지 않았습니다.':'분류를 저장했습니다. 남은 사실 확인을 마쳐야 후보 처리가 가능합니다.');}catch(e){setError(e instanceof ReviewFailure?failureText[e.code]??'저장 결과를 확인하지 못했습니다.':'저장 결과를 확인하지 못했습니다.');if(!(e instanceof ReviewFailure)||e.code==='unavailable')setUncertain(true);}finally{sending.current=false;setBusy(false);}}}>
       {filters&&<FilterInputs key={editorKey} data={filters} fields={classificationFields(facts.category).filter(k=>(missing.includes(`filter:${k}`)||editing.includes(`filter:${k}`))&&(!baseline.filters||classificationMissing(baseline.facts,baseline.filters).includes(`filter:${k}`)))} onChange={v=>{setEditing(keys=>[...new Set([...keys,...classificationFields(facts.category).filter(k=>JSON.stringify(filters[k])!==JSON.stringify(v[k])).map(k=>`filter:${k}`)])]);setFilters(v);setFacts(classificationFilterFacts(facts,v));}} disabled={busy||uncertain||rowEdit!==null} onPending={setPending} missing={missing.filter(k=>k.startsWith('filter:')).map(k=>k.slice(7))} saved={item.filters??undefined} prefix="classification" confirmed={item.active&&facts.category===item.category?classificationFields(item.category).filter(k=>(item.filters?.[k].status==='known'||item.filters?.[k].status==='not_applicable')&&!classificationMissing(item.facts,item.filters).includes(`filter:${k}`)):[]}/>}
       {facts.category&&editableFacts.filter(initialFactNeeds).length>0&&<FactsEditor idPrefix="classification-" value={facts} onChange={v=>{setEditing(keys=>[...new Set([...keys,...Object.keys(v).filter(k=>JSON.stringify(facts[k as keyof Facts])!==JSON.stringify(v[k as keyof Facts]))])]);setFacts(v);}} errors={errors} disabled={busy||uncertain||rowEdit!==null} missing={missing} saved={item.facts} confirmed={item.active&&facts.category===item.category} editableFields={editableFacts.filter(initialFactNeeds)}/>}
       {facts.productType!=='living_guide'&&!classificationUsesVenue(facts,filters)&&<OptionalReviewText id="classification-evidence" label="대상 지역의 원문 근거" value={facts.evidence} onChange={next=>setFacts({...facts,evidence:next})} maxLength={500} disabled={busy||uncertain||rowEditing} help="필요하면 원문 인용을 보충합니다. 지역·자격 사실값은 해당 선택란에서 확인합니다."/>}
@@ -192,7 +256,7 @@ export default function ClassificationPanel({id,disabled,onBlocked,onActive,onSa
       </details>
       <OptionalReviewText id={`classification-note-${id}`} label="추가 메모" value={note} onChange={setNote} disabled={busy||uncertain||rowEditing} help="분류 수정 이력에 남길 설명이 있을 때만 입력합니다."/>
       {dirty&&<p className={reviewDirty}>미저장 변경이 있습니다.</p>}
-      <div className="flex flex-wrap gap-3"><button type="submit" className={primaryButton} disabled={busy||uncertain||pending||rowEdit!==null}>{busy?'저장 중…':'분류·필수값 저장·재판정'}</button><button type="button" className={secondaryButton} disabled={busy||rowEdit!==null} onClick={()=>{accept(item);setOpened(false);setError('');}}>입력 취소</button></div>
+      <div className="flex flex-wrap gap-3">{!(portal&&source)&&<button type="submit" className={primaryButton} disabled={busy||uncertain||pending||rowEdit!==null}>{busy?'저장 중…':'분류·필수값 저장·재판정'}</button>}<button type="button" className={secondaryButton} disabled={busy||rowEdit!==null} onClick={()=>{accept(item);setOpened(false);setError('');}}>입력 취소</button></div>
     </form>}
     {item.publication&&<section className="mt-5 border-t border-info-rule pt-5" aria-label="공개 콘텐츠 재분류 적용">
       <p className="font-semibold">현재 공개 분류: {item.publication.category?categories[item.publication.category]:"분류 확인 필요"}</p>

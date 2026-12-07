@@ -77,14 +77,28 @@ def main():
     saved=detail()
     rev=saved['revision']
     def confirm(d):
-        return rpc('admin_confirm_portal_festival',sid,rev,d['version'],1,d['sourceReasons'],'15:00~19:30',
-                   '탱고 체험 15:30~17:30\n본 공연 18:00~19:30',ACTOR)
+        return rpc('admin_save_portal_fact_values',sid,rev,d['version'],1,{'portal_information_conflict:hours':'본 공연 18:00~19:30'},'15:00~19:30',
+                   '탱고 체험 15:30~17:30\n본 공연 18:00~19:30',True,ACTOR)
+    sql(next(MIGRATIONS.glob('20261207030000_*')).read_text(encoding='utf8'))
+    blocked=detail()
+    rejected(lambda:rpc('admin_save_portal_fact_values',sid,rev,blocked['version'],1,{},'','',False,ACTOR),'portal_permission_required')
     rejected(lambda:confirm(saved),'portal_permission_required')
     sql("update machimoa_review.ingest_sources set permission_status='approved_noncommercial' where source_id='seoul_culture_portal'")
     before=detail()
     assert rpc('admin_review_ai_queue',0,25,'{}')['items']==[]
     native=rpc('admin_review_detail','facts',sid)
     rejected(lambda:rpc('admin_confirm_portal_festival',sid,rev,before['version'],1,[],'','',ACTOR),'festival_review_incomplete')
+    previous=before
+    values={'portal_information_conflict:hours':'본 공연 18:00~19:30'}
+    def save_progress():
+        return rpc('admin_save_portal_fact_values',sid,rev,previous['version'],1,values,'15:00~19:30','',False,ACTOR)
+    before=save_progress()
+    assert before['portalProgress']=={'values':values,'overall':'15:00~19:30','sessions':''}
+    assert before==detail() and not before['ready'] and previous['version']!=before['version']
+    rejected(save_progress,'classification_conflict')
+    rejected(lambda:confirm(previous),'classification_conflict')
+    assert rpc('admin_review_ai_queue',0,25,'{}')['items']==[]
+    assert sid in [r['id'] for r in rpc('admin_review_list','facts',0,25)]
     def race(_):
         try:return confirm(before)
         except RuntimeError as e:
@@ -95,10 +109,20 @@ def main():
     assert len(results)==2 and detail()==ready
     assert ready['ready'] and ready['classificationVersion']==1 and ready['facts']==saved['facts'] and ready['filters']==saved['filters']
     rejected(lambda:confirm(before),'classification_conflict')
+    assert ready['portalProgress']['sessions']=='탱고 체험 15:30~17:30\n본 공연 18:00~19:30'
     rows=rpc('admin_review_ai_queue',0,25,'{}')['items']
     assert len(rows)==1 and rows[0]['sourceItemId']==sid and rows[0]['classificationVersion']==1
     assert sid not in [r['id'] for r in rpc('admin_review_list','facts',0,25)]
     queue_review=rpc('admin_ai_queue_review_detail',rows[0]['jobId'])
+    # A fresh read of the queued version cannot schedule it again. Check the
+    # claimed state in a rollback-only transaction without invoking a worker.
+    scheduled_args=','.join(map(literal,[sid,rev,ready['version'],1,{},'15:00~19:30','',True,ACTOR]))
+    repeat='select public.admin_save_portal_fact_values('+scheduled_args+')'
+    rejected(lambda:sql(repeat),'classification_conflict')
+    claim_args=','.join(map(literal,[rows[0]['jobId'],sid,rev,1,'local-claim-guard',300]))
+    rejected(lambda:sql('begin;select public.claim_queued_classification_no_retry('+claim_args+');'+repeat+';rollback;'),'classification_conflict')
+    assert rpc('admin_review_ai_queue',0,25,'{}')['items'][0]['jobId']==rows[0]['jobId']
+
     assert queue_review['review']['source']['name']=='seoul_culture_portal'
     # A fact edit before the first claim must retain the same job identity;
     # rolling back this scenario leaves the legacy v1 sample for generation.
@@ -114,11 +138,12 @@ def main():
     for role in ['anon','authenticated']:
         assert sql("select has_function_privilege('"+role+"','public.admin_confirm_portal_festival(uuid,text,text,bigint,jsonb,text,text,uuid)','execute')")=='f'
     print('PASS permission gate, saved facts preserved, review -> queue exactly once; no AI on save',flush=True)
-    browser_data=dict(before=before,ready=ready,native=native,queued=rows[0],queueReview=queue_review)
+    browser_data=dict(before=previous,ready=ready,native=native,queued=rows[0],queueReview=queue_review)
     events=[]
     class Pro:
         def summarize_program_ko(self,body,url,*,title):
             events.append('summary')
+            assert json.loads(body)['confirmedFestivalFacts']==values
             schedule=json.loads(body)['confirmedFestivalSchedule']
             assert schedule['overall']=='15:00~19:30' and '탱고 체험 15:30~17:30' in schedule['sessions']
             return '[한 줄 요약]\n문화교류 축제입니다.\n[주요 내용]\n탱고 체험과 본 공연이 열립니다.','success','fake-model'
@@ -178,6 +203,45 @@ def main():
     assert sql('select count(*) from machimoa_review.curation_candidates')=='1'
     assert sql('select count(*) from machimoa_review.review_classifications')=='1'
     print('PASS existing PC AI button, bilingual private candidate, operator approval and local publication',flush=True)
+
+    # A separate synthetic source item with the five stored reasons in the dance screenshot.
+    title='2026 서울 한국춤 페스티벌'
+    poster='개막공연 2026.12.7.(월) 19:00 남산국악당 공연장. 공예 체험은 사전예약 필수입니다.'
+    page=html(hours='11:00~20:30',body='전통 춤 공연과 공예 체험이 열립니다. 공예 체험은 사전예약 필수입니다.',alt=poster).replace('합성 문화 행사 160138',title)
+    page=page.replace('2026-11-14 ~ 2026-11-15','2026-12-07 ~ 2026-12-08').replace('서울 구로구 잔디광장','남산국악당')
+    event=parse_detail(page,URL)
+    review=assess(event)
+    review['issues']=[
+        dict(code='portal_scope_unconfirmed',field='scope',evidence=[poster]),
+        dict(code='portal_booking_unknown',field='booking',evidence=[]),
+        dict(code='portal_image_evidence',field='poster_text',evidence=[poster]),
+        dict(code='portal_information_conflict',field='hours',evidence=['11:00~20:30',poster])]
+    review['reasons']=['portal_facts_review']+[issue['code'] for issue in review['issues']]
+    sid=rpc('observe_culture_portal_event',run,event,review)['sourceItemId']
+    initial=detail()
+    facts.update(eventStart='2026-12-07',eventEnd='2026-12-08')
+    filters['schedule']['value']['occurrences']=[{'start':{'value':facts['eventStart'],'precision':'day'},'end':{'value':facts['eventEnd'],'precision':'day'}}]
+    before=rpc('admin_review_reclassify',sid,initial['revision'],initial['version'],0,facts,filters,'기존 입력',ACTOR)
+    native=rpc('admin_review_detail','facts',sid)
+    assert native['source']['title']==title and set(review['reasons']).issubset(before['sourceReasons']), (native['source']['title'],before['sourceReasons'])
+    # Even if human review and a candidate coexist, reject the save before
+    # it can create a second job. Each failing transaction is rolled back.
+    check_sql="select public.admin_save_portal_fact_values("+','.join(map(literal,[sid,before['revision'],before['version'],1,{},'11:00~20:30','',True,ACTOR]))+")"
+    rejected(lambda:sql("begin;update machimoa_review.curation_candidates set source_item_id="+literal(event['external_key'])+" where id="+literal(cid)+";"+check_sql+";rollback;"),'classification_conflict')
+    partial=rpc('admin_save_portal_fact_values',sid,before['revision'],before['version'],1,{},'11:00~20:30','',False,ACTOR)
+    assert partial==detail() and not rpc('admin_review_ai_queue',0,25,'{}')['items']
+    def dance_save(_):
+        return rpc('admin_save_portal_fact_values',sid,partial['revision'],partial['version'],1,{},'11:00~20:30','',True,ACTOR)
+    ready=dance_save(None)
+    rejected(lambda:dance_save(None),'classification_conflict')
+    rows=rpc('admin_review_ai_queue',0,25,'{}')['items']
+    assert len(rows)==1 and rows[0]['sourceItemId']==sid and ready['facts']==before['facts']
+    assert ready['filters']==before['filters'] and ready['portalProgress']==dict(values={},overall='11:00~20:30',sessions='')
+    assert sid not in [r['id'] for r in rpc('admin_review_list','facts',0,25)]
+    fixture=dict(before=before,partial=partial,ready=ready,native=native,queued=rows[0],queueReview=rpc('admin_ai_queue_review_detail',rows[0]['jobId']))
+    (folder/'dance-festival-fixture.json').write_text(json.dumps(fixture,ensure_ascii=False),encoding='utf8')
+    print('PASS dance festival: partial review 1/queue 0 -> review 0/queue 1 with empty sessions, duplicate final rejected',flush=True)
+
 
 
 if __name__=='__main__':

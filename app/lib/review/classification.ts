@@ -24,6 +24,7 @@ export type ClassificationDetail = {
   category: Category; facts: Facts; filters: ContentFilters | null; note: string;
   editable: boolean; ready: boolean; reasons: string[]; sourceReasons: string[];
   portalQueueAllowed?: boolean;
+  portalProgress?: {values:Record<string,string>; overall:string; sessions:string};
   suggestedCategory?: 'event';
   drafts?: Partial<Record<Category, {facts: Facts; filters: ContentFilters | null}>>;
   publication?: {version:string; category:Category; content:CandidateContent; applied:boolean} | null;
@@ -144,18 +145,21 @@ export function classificationMissing(f: Facts, filters: ContentFilters | null):
   } else if (filters !== null) missing.push('filters');
   return [...new Set(missing)];
 }
-export function festivalReviewCommand(raw: unknown) {
-  const o = object(raw);
-  if (Object.keys(o).sort().join(',') !== 'action,classificationVersion,overall,reasons,revision,sessions,version'
-    || o.action !== 'confirm_festival' || !hash(o.revision) || !hash(o.version)
-    || !Number.isSafeInteger(o.classificationVersion) || Number(o.classificationVersion) < 1
-    || !Array.isArray(o.reasons) || o.reasons.length > 32 || !o.reasons.every(v=>typeof v === 'string' && /^portal_[a-z_]+$/.test(v))
-    || typeof o.overall !== 'string' || o.overall.length > 500 || typeof o.sessions !== 'string' || o.sessions.length > 2000)
-    throw new ReviewFailure('invalid_input');
-  return {revision:o.revision, version:o.version, classificationVersion:Number(o.classificationVersion),
-    reasons:o.reasons as string[], overall:o.overall.trim(), sessions:o.sessions.trim()};
+function festivalValues(raw:unknown) {
+  const entries=Object.entries(object(raw));
+  if(entries.length>64 || entries.some(([key,value])=>!/^portal_[a-z_]+:[a-z_]*$/.test(key) ||
+    typeof value!=='string'||value.length>500||!value.trim()))throw new ReviewFailure('invalid_input');
+  return Object.fromEntries(entries.map(([k,v])=>[k,(v as string).trim()]));
 }
-
+export function festivalFactCommand(raw:unknown) {
+  const o=object(raw);
+  if(Object.keys(o).sort().join(',')!=='action,classificationVersion,overall,revision,sessions,values,version'||
+    o.action!=='save_festival_facts'||!hash(o.revision)||!hash(o.version)||!Number.isSafeInteger(o.classificationVersion)||
+    Number(o.classificationVersion)<1||typeof o.overall!=='string'||o.overall.length>500||
+    typeof o.sessions!=='string'||o.sessions.length>2000)throw new ReviewFailure('invalid_input');
+  return {revision:o.revision,version:o.version,classificationVersion:Number(o.classificationVersion),
+    values:festivalValues(o.values),overall:o.overall.trim(),sessions:o.sessions.trim()};
+}
 export function classificationCommand(raw: unknown) {
   const o = object(raw);
   if (Object.keys(o).sort().join(',') !== 'classificationVersion,facts,filters,note,revision,version'
@@ -189,7 +193,13 @@ export function classificationDetail(raw: unknown, id: string): ClassificationDe
         drafts[category as Category] = {facts:f, filters:v};
       }
     }
-    return { id, revision:o.revision, version:o.version, classificationVersion:Number(o.classificationVersion), active:o.active,
+    let portalProgress: ClassificationDetail['portalProgress'];
+    if (o.portalProgress != null) {
+      const p=object(o.portalProgress);
+      if (typeof p.overall!=='string' || typeof p.sessions!=='string') throw Error();
+      portalProgress={values:festivalValues(p.values??{}), overall:p.overall, sessions:p.sessions};
+    }
+    return { ...(portalProgress?{portalProgress}:{}), id, revision:o.revision, version:o.version, classificationVersion:Number(o.classificationVersion), active:o.active,
       ...(typeof o.portalQueueAllowed === "boolean" ? {portalQueueAllowed:o.portalQueueAllowed} : {}),
       category:facts.category, facts, filters, note:o.note, editable:o.editable, ready:o.ready, reasons:o.reasons as string[], sourceReasons:o.sourceReasons as string[],...(publication?{publication}:{}), ...(drafts?{drafts}:{}) };
   } catch { throw new ReviewFailure('unavailable'); }

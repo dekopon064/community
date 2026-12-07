@@ -74,6 +74,7 @@ export default function ReviewWorkspace() {
   const [loading, setLoading] = useState(true);
   const [filterBlocked, setFilterBlocked] = useState(false);
   const [operationBusy, setBusy] = useState(false);
+  const [festivalSaveTarget,setFestivalSaveTarget]=useState<string|null>(null);
   const [classificationBlocked,setClassificationBlocked]=useState(false),[classificationActive,setClassificationActive]=useState(false);
   const busy = operationBusy || filterBlocked || classificationBlocked || aiBlocked || locationBusy || colorBlocked || featuredBlocked;
   const [error, setError] = useState("");
@@ -130,6 +131,7 @@ export default function ReviewWorkspace() {
   const publishedEditable = publishedMode && canEditPublishedBody(item);
   const detailQuery = publishedMode ? "?status=published" : "";
   const publicChange = Boolean(item?.kind === "candidates" && item.source.name === "myseoul_program" && item.status === "published" && item.programInfo?.inputChanged && !publishedMode);
+  const festivalForm=item?.kind==="facts"&&Boolean(item.collectionReview?.festival);
   const processed = item && (item.kind === "facts" ? item.status !== "open" : item.status !== "pending" && !publicChange && !publishedEditable);
   const locked = busy || Boolean(processed) || Boolean(confirmation);
 
@@ -374,7 +376,7 @@ export default function ReviewWorkspace() {
           </header>
           {publishedMode&&item.kind==='candidates'&&item.status==='published'&&item.publishedId&&<PublishedHomeColor key={item.id+item.version} id={item.id} disabled={operationBusy||filterBlocked||classificationBlocked||aiBlocked||locationBusy||featuredBlocked||fieldsDirty||Boolean(note)||Boolean(confirmation)} onBlocked={setColorBlocked}/>}
           {publishedMode&&item.kind==='candidates'&&item.status==='published'&&item.publishedId&&<PublishedHomeFeatured key={'featured'+item.id+item.version} id={item.id} disabled={operationBusy||filterBlocked||classificationBlocked||aiBlocked||locationBusy||colorBlocked||fieldsDirty||Boolean(note)||Boolean(confirmation)} onBlocked={setFeaturedBlocked}/>}
-          {(!publishedMode&&(item.kind==='facts'||item.kind==='candidates'&&item.status==='published'))&&<ClassificationPanel onFestivalQueued={()=>{
+          {(!publishedMode&&(item.kind==='facts'||item.kind==='candidates'&&item.status==='published'))&&<ClassificationPanel onFestivalSaveTarget={setFestivalSaveTarget} onFestivalQueued={()=>{
             setItem(null);setFacts(null);setFactsTotal(null);setReload(n=>n+1);setNotice('사실 확인을 마치고 AI 작업 대기에 등록했습니다.');
           }} portal={item.kind==='facts'&&item.collectionReview?{review:item.collectionReview,url:item.source.url,body:item.source.body}:undefined} festival={item.kind==='facts'?item.collectionReview?.festival:undefined} key={item.id+item.version} id={item.id} disabled={operationBusy||fieldsDirty||Boolean(confirmation)} onBlocked={setClassificationBlocked} onActive={setClassificationActive} onSaved={async()=>{const data=await call(`/api/admin/review/${item.kind}/${item.id}`);accept(data.item);setReload(n=>n+1);}}/>}
           {item.kind==='facts'&&!classificationActive&&(!item.collectionReview||item.reasons.some(r=>!r.startsWith('portal_')))&&<FactsGuidance item={item.collectionReview?{...item,reasons:item.reasons.filter(r=>!r.startsWith('portal_'))}:item}/>}
@@ -403,7 +405,7 @@ export default function ReviewWorkspace() {
           </section>}
           {item.kind === 'facts' && item.filterInfo && !processed && !classificationActive && <FilterReviewPanel key={item.filterInfo.filterVersion} id={item.id} version={item.version} info={item.filterInfo} disabled={operationBusy || fieldsDirty || Boolean(note) || Boolean(confirmation)} onBlocked={setFilterBlocked} onSaved={async () => { const data = await call(`/api/admin/review/facts/${item.id}`); setItem(data.item); setReload(n => n + 1); setNotice('탐색 정보를 확인·저장했습니다.'); }}/>}
           {item.kind === 'candidates' && <CandidateFilterAlert item={item}/>}
-          <form onSubmit={(event) => { event.preventDefault(); if (!item || busy || processed || confirmation || publicChange || publishedMode) return; if (item.kind === "facts" && facts) void submit({ ...preconditions(), action: "save_facts", facts, ...(item.restoredReviewPending ? { confirmRestored: true } : {}) }); else if (content && !invalidImage) void submit({ ...preconditions(), action: "save_candidate", content, ...(viewingDirty ? {viewing} : {}), ...(imageEditable && imageSelection ? { imageSelection } : {}) }); }}>
+          <form onSubmit={(event) => { event.preventDefault(); if (!item || festivalForm || busy || processed || confirmation || publicChange || publishedMode) return; if (item.kind === "facts" && facts) void submit({ ...preconditions(), action: "save_facts", facts, ...(item.restoredReviewPending ? { confirmRestored: true } : {}) }); else if (content && !invalidImage) void submit({ ...preconditions(), action: "save_candidate", content, ...(viewingDirty ? {viewing} : {}), ...(imageEditable && imageSelection ? { imageSelection } : {}) }); }}>
             {publishedMode && <div className="my-6 border-y border-info-rule py-5">
               <p className="leading-7 text-info-body">제목·요약·이미지·분류·필터·게시 시각은 유지하고 상세 본문만 저장합니다.</p>
               {!publishedEditable && <p role="status" className="mt-3 leading-7 text-info-status">본문 수정에 필요한 최신 공개 상태를 확인하지 못했거나 원문·사실 변경이 있습니다. 원문 변경이 있는 글은 기존 원문 변경 검토 경로에서 수정해 주세요.</p>}
@@ -419,7 +421,7 @@ export default function ReviewWorkspace() {
             {errors.viewing && <p role="alert">{errors.viewing}</p>}
             {fieldsDirty && <p className="mt-6 leading-7 text-info-status">{publishedMode ? "아직 저장하지 않은 본문 변경이 있습니다. 다른 항목으로 이동하려면 저장하거나 수정을 취소해 주세요." : "아직 저장하지 않은 변경이 있습니다. 다른 항목으로 이동하거나 게시하려면 저장하거나 수정을 취소해 주세요."}</p>}
             {!processed && !publishedMode && <div className="my-7 flex flex-wrap gap-3">
-              <button type="submit" disabled={publicChange || busy || Boolean(invalidImage) || Boolean(confirmation) || (!fieldsDirty && !(item.kind === "facts" && item.restoredReviewPending) && !(item.kind === "candidates" && item.filterInfo?.changed))} className={primaryButton}>{busy ? "처리 중…" : item.kind === "facts" ? "사실 저장·재평가" : "수정 저장"}</button>
+              <button type="submit" form={festivalForm?(festivalSaveTarget??"festival-facts-"+item.id):undefined} disabled={festivalForm?!festivalSaveTarget||operationBusy||locationBusy||Boolean(confirmation):publicChange || busy || Boolean(invalidImage) || Boolean(confirmation) || (!fieldsDirty && !(item.kind === "facts" && item.restoredReviewPending) && !(item.kind === "candidates" && item.filterInfo?.changed))} className={primaryButton}>{(festivalForm?operationBusy:busy) ? "처리 중…" : item.kind === "facts" ? "사실 저장·재평가" : "수정 저장"}</button>
               {dirty && <button type="button" className={secondaryButton} disabled={busy} onClick={() => { accept(item); setError(""); setNotice(""); }}>수정 취소</button>}
               {item.kind === "candidates" && item.status === "pending" && <button type="button" className={secondaryButton} disabled={busy || dirty || Boolean(confirmation) || (item.kind === "candidates" && Boolean((item.programInfo && !item.programInfo.canPublish) || (item.filterInfo && !item.filterInfo.canPublish)))} onClick={() => setConfirmation("publish")}>승인하고 게시</button>}
             </div>}

@@ -194,6 +194,7 @@ def review_saved(db,result,context,output,previous):
                    'filters':context.get('filters') or (context.get('filterContext') or {}).get('data',{})}
         if context.get('source')=='seoul_culture_portal':
             reference['festivalSchedule']=context['portalSchedule']
+            reference['festivalFacts']=context.get('portalReviewedFacts',{})
         rows=quality_rows(use,source,reference,content,previous)
         if db.invoke('assistance_finish',dict(p_kind='quality',p_id=result['candidateId'],p_version=claim['version'],p_run=run,p_result=rows)) is not True:
             raise ValueError('save_unconfirmed')

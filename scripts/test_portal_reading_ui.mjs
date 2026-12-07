@@ -9,6 +9,10 @@ const {createServer}=await import('node:http');
 const {sculptureFixture}=await import('./fixtures/culture_portal/sculpture.mjs');
 const fixture=sculptureFixture(JSON.parse(await readFile(new URL('./fixtures/culture_portal/admin-synthetic.json',import.meta.url),'utf8')));
 const {portalSource,portalLinks}=await import('../app/lib/review/portalReading.ts');
+const {portalQuestions}=await import('../app/lib/review/portalQuestions.ts');
+const scopeOnly=portalQuestions({...fixture.collectionReview,issues:[]},'',['portal_facts_review','portal_scope_unconfirmed']);
+assert.equal(scopeOnly.length,1);
+assert.equal(scopeOnly[0].key,'portal_scope_unconfirmed:scope');
 const {original,homepages}=portalLinks(fixture.source.url,fixture.collectionReview);
 assert.deepEqual(homepages,['https://artinseoul.kr/']);
 for(const officialLinks of [undefined,[],[original,original],['javascript:alert(1)','https://user:pass@example.org/']])
@@ -72,7 +76,7 @@ if(preview){
       assert.deepEqual(await task.getByRole('button').allTextContents(),['진행 방식 입력','대표 분야 입력','개최 지역 입력']);
       const questions=panel.getByRole('region',{name:'서울문화포털 수집 검토'});
       assert.deepEqual(await questions.getByRole('heading',{level:4}).allTextContents(),[
-        '문화·체험 행사에 해당하나요?','어떤 활동에 예약이 필요한가요?','운영 시간은 각각 어떤 활동과 요일에 적용되나요?'
+        '문화·체험 행사에 해당하나요?','어떤 활동에 예약이 필요한가요?','포스터에서 따로 확인할 안내가 있나요?','운영 시간은 각각 어떤 활동과 요일에 적용되나요?'
       ]);
       const basic=questions.getByText('공식 축제 목록의 기본 정보',{exact:true});
       const period=questions.getByText('2026-08-29 ~ 2026-11-30',{exact:true});

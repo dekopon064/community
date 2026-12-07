@@ -53,15 +53,32 @@ function excerpt(value:string, index=0, before=38, after=72) {
 }
 
 type Citation = {source:string;quote:string;poster?:number;full?:string};
-export function portalCitations(issue:PortalReview['issues'][number], posters:string[], review:PortalReview):Citation[] {
-  if (issue.field==='poster_text') return [];
+export function portalCitations(issue:PortalReview['issues'][number], posters:string[], review:PortalReview, body=''):Citation[] {
+  if (issue.field==='poster_text') return issue.evidence.map(value => {
+    const index = posters.indexOf(value);
+    return {source:'포스터 대체문구', quote:excerpt(value), ...(index>=0 ? {poster:index} : {full:value})};
+  });
   if (issue.field==='scope') {
     for (const [index,value] of posters.entries()) {
-      const activity = /(?:야외|실내|기획|작품)\s*(?:전시|공연)|전시(?:가|를)\s*(?:진행|관람)|체험\s*프로그램/.exec(value);
+      const activity = /(?:야외|실내|기획|작품|개막)\s*(?:전시|공연)|전시(?:가|를)\s*(?:진행|관람)|체험\s*프로그램/.exec(value);
       if (activity) return [{source:'포스터 대체문구',quote:excerpt(value,activity.index),poster:index}];
     }
   }
   const citations:Citation[] = [];
+  if (issue.field === 'booking') {
+    for (const block of body.split(/\r?\n\r?\n/).filter(b=>b.startsWith('[상세 본문]'))){
+      const text=block.slice(block.indexOf('\n')+1);
+      const pos=text.search(/예약|현장\s*접수|사전\s*신청/);
+      if(pos>=0)citations.push({source:'상세 본문',quote:excerpt(text,pos),full:text});
+    }
+    for (const [index, poster] of posters.entries()) {
+      const clauses = poster.split(/(?<=[.!?。])\s+|\n+/);
+      for (const clause of clauses) {
+        const pos = clause.search(/사전\s*(?:예약|신청)|현장\s*(?:접수|신청)|예약\s*(?:필수|없이)/);
+        if (pos >= 0) citations.push({source:'포스터 대체문구', quote:excerpt(clause,pos,80,100), poster:index});
+      }
+    }
+  }
   const hours = issue.evidence.filter(v=>!posters.includes(v));
   for (const value of new Set(issue.evidence)) {
     const index = posters.indexOf(value);

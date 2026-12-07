@@ -1,3 +1,5 @@
+import {reasonText} from './presentation';
+import {fieldNames} from './portalReading';
 import {failureDetail} from '../pc-worker/failure-detail';
 import type {FailureDetail} from '../pc-worker/failure-detail';
 import type {Period} from './program-contract';
@@ -80,6 +82,11 @@ export function aiReview(raw:unknown,jobId:string):AiReview {
   if(!c.active||c.revision!==v.revision)throw new ReviewFailure('unavailable');
   values=values.map(row=>({...row,label:`수집원 확인값 · ${row.label}`}));
   values.push(...Object.entries(factLabels).map(([k,label])=>({label:`현재 분류 확인값 · ${label}`,value:factValue(c.facts,k as keyof typeof c.facts)})));
+  if(sourceName==='seoul_culture_portal' && c.ready && c.portalProgress){
+    for(const [key,value] of Object.entries(c.portalProgress.values)) values.push({label:'축제 확인값 · '+(fieldNames[key.split(':')[1]]??reasonText(key.split(':')[0]).title),value});
+    if(c.portalProgress.overall) values.push({label:'전체 행사 시간',value:c.portalProgress.overall});
+    if(c.portalProgress.sessions) values.push({label:'세부 일정',value:c.portalProgress.sessions});
+  }
   if(c.filters){const data=c.filters;values.push(...filterKeys.map(k=>({label:`현재 분류 필터 · ${filterLabels[k]}`,value:data[k].status==='unknown'?'저장된 값 없음':filterValueLabel(data,k)})));}
  }else if(filterInfo)values.push(...filterKeys.map(k=>({label:`공개 필터 · ${filterLabels[k]}`,value:filterInfo!.data[k].status==='unknown'?'저장된 값 없음':filterValueLabel(filterInfo!.data,k)})));
  const review=obj(v.review);

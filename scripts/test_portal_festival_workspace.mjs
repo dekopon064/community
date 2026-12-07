@@ -1,78 +1,223 @@
-// Replay isolated SQL fixtures through the actual review workspace and classification handler.
+// Runs the actual review workspace against isolated SQL snapshots and in-memory RPCs.
 import assert from 'node:assert/strict';
+import {createServer} from 'node:http';
+import path from 'node:path';
 import {readFile} from 'node:fs/promises';
-import {bundle,require} from './fixtures/review-workspace-bundle.mjs';
-const {chromium}=require(process.env.PLAYWRIGHT_MODULE||'playwright');
+import {bundle,require,root} from './fixtures/review-workspace-bundle.mjs';
 const {databaseItem}=await import('../app/lib/review/database-dto.ts');
 const {classificationRequest}=await import('../app/lib/review/classification-handler.ts');
 const {ClassificationStore}=await import('../app/lib/review/classification-store.ts');
-const fixture=JSON.parse(await readFile(new URL('../.next/cache/festival-candidate-fixture.json',import.meta.url),'utf8'));
-const {before,ready,native}=fixture;
-const item=databaseItem(native,'facts',native.id);
 const {aiReview,aiReviewView}=await import('../app/lib/review/ai-review.ts');
-const job=aiReview(fixture.queueReview,fixture.queued.jobId);
-assert.equal(aiReviewView(job,job.jobId).sourceName,'seoul_culture_portal');
-const origin='http://127.0.0.1:4459';
-const browser=await chromium.launch({headless:true,executablePath:process.env.TEST_BROWSER_PATH});
-try {
-  for (const loseReply of [false,true]) {
-    const page=await browser.newPage();
-    page.on('pageerror',error=>{throw error;});
-    page.setDefaultTimeout(8000);
-    let writes=0,queued=false;
-    const deps={authorize:async()=>({userId:'00000000-0000-4000-8000-000000000001'}),store:()=>new ClassificationStore({
-      rpc:async(name,args)=>{
-        if(name==='admin_review_classification_detail')return {data:queued?ready:before};
-        assert.equal(name,'admin_confirm_portal_festival');
-        assert.deepEqual(args.p_reasons.sort(),[...before.sourceReasons].sort());
-        assert.equal(args.p_overall,'15:00~19:30');
-        assert.equal(args.p_sessions,'탱고 체험 15:30~17:30\n본 공연 18:00~19:30');
-        assert.equal(args.p_classification_version,1);
-        writes++;queued=true;
-        return {data:ready};
-      }})};
-    await page.route('**/*',async route=>{
-      const req=route.request(),url=new URL(req.url());
-      if(url.origin!==origin)return route.abort();
-      if(url.pathname==='/')return route.fulfill({contentType:'text/html; charset=utf-8',body:'<meta charset="utf-8"><div id="root"></div><script src="/bundle.js"></script>'});
-      if(url.pathname==='/bundle.js')return route.fulfill({contentType:'text/javascript',body:bundle});
-      let json={report:null};
-      if(url.pathname==='/api/admin/review') {
-        const items=queued?[]:[{id:item.id,title:item.source.title,sourceName:item.source.name,status:'open',reasons:item.reasons}];
-        json={items,offset:0,total:items.length,hasMore:false,mode:'local-fixture'};
-      } else if(url.pathname==='/api/admin/ai-queue'){
-        json={mode:'local-fixture',checkedAt:'2026-12-04T03:00:00Z',items:queued?[fixture.queued]:[],observed:[],
-          offset:0,waitingTotal:queued?1:0,hasMore:false};
-      } else if(url.pathname.endsWith('/facts/'+item.id))json={mode:'local-fixture',item};
-      else if(url.pathname.endsWith('/review-classification/'+item.id)) {
-        const post=req.method()==='POST';
-        const r=await classificationRequest(new Request(req.url(),post?{method:'POST',headers:{origin,'content-type':'application/json'},body:req.postData()}:{}),item.id,deps);
-        if(r.status!==200)console.error('fixture classification',r.status,await r.clone().text());
-        if(post&&loseReply)return route.abort();
-        return route.fulfill({json:await r.json(),status:r.status});
-      }
-      return route.fulfill({json});
-    });
-    await page.goto(origin);
-    await page.getByRole('button',{name:/용산문화재단/}).first().click();
-    const form=page.getByRole('group',{name:'축제 사실 확인 마치기'});
-    await form.waitFor({timeout:8000}).catch(async e=>{console.error((await page.locator('body').innerText()).slice(-3500));throw e;});
-    assert.equal(await form.getByLabel('전체 행사 시간').inputValue(),'15:00~19:30');
-    assert.equal(await form.getByLabel(/세부 회차/).inputValue(),'탱고 체험 15:30~17:30\n본 공연 18:00~19:30');
-    const submit=form.getByRole('button',{name:'사실 확인 완료 · AI 대기 등록'});
-    assert.equal(await submit.isDisabled(),true);
-    for(const box of await form.getByRole('checkbox').all())await box.check();
-    assert.equal(writes,0);
-    await submit.click();
-    if(loseReply)await page.getByRole('button',{name:/저장 상태 확인/}).click();
-    await page.getByText('사실 확인을 마치고 AI 작업 대기에 등록했습니다.').waitFor({timeout:10000});
-    await page.getByText('남은 0건',{exact:true}).waitFor();
-    await page.getByRole('button',{name:'AI 작업 대기',exact:true}).click();
-    const queue=page.getByRole('region',{name:'AI 작업 대기',exact:true});
-    await queue.getByText(item.source.title,{exact:true}).waitFor();
-    assert.equal(await queue.getByText(item.source.title,{exact:true}).count(),1);
-    assert.equal(writes,1);
-    await page.close();
+const {festivalFactFields}=await import('../app/lib/review/festivalFactFields.ts');
+const preview=process.argv.includes('--preview');
+const cssFile=path.join(root,'app/globals.css');
+const css=(await require('postcss')([require('@tailwindcss/postcss')({base:root})]).process(await readFile(cssFile,'utf8'),{from:cssFile})).css;
+
+async function harness(dance,loseReply=false,conflict=false,missingTopic=false){
+  const file=dance?'dance-festival-fixture.json':'festival-candidate-fixture.json';
+  const fixture=JSON.parse(await readFile(path.join(root,'.next/cache',file),'utf8'));
+  const {before,ready,native}=fixture;
+  if(conflict){
+    const alt='개막공연 2026.12.7.(월) 19:00. 개막공연 2026.12.7.(월) 18:00.';
+    const review=native.collectionReview;
+    native.source.body='[상세 본문] description\n개막공연을 선보입니다.\n\n[이미지 대체텍스트 · 이미지 대조 필요] poster_text\n'+alt;
+    review.issues.find(i=>i.field==='poster_text').evidence=[alt];
+    review.issues.find(i=>i.field==='scope').evidence=[alt];
+    review.issues.find(i=>i.field==='hours').evidence=['11:00~20:30',alt];
   }
-  console.log('PASS review workspace: prefilled whole/session times, explicit confirmation and lost-response readback (2)');
-}finally{await browser.close();}
+  const item=databaseItem(native,'facts',native.id);
+  const job=aiReview(fixture.queueReview,fixture.queued.jobId);
+  assert.equal(aiReviewView(job,job.jobId).sourceName,'seoul_culture_portal');
+  let current=missingTopic?{...before,filters:{...before.filters,topic:{status:'unknown',value:null}}}:before;
+  let drafts=0,writes=0,origin;
+  const rpc=async(name,args)=>{
+    if(name==='admin_review_classification_detail')return {data:current};
+    if(name==='admin_review_detail')return {data:native};
+    if(name==='admin_review_reclassify'&&missingTopic){
+      assert.deepEqual(args.p_filters,before.filters);
+      assert.deepEqual(args.p_facts,before.facts);
+      current={...before,classificationVersion:2,note:args.p_note,version:'e'.repeat(64)};
+      return {data:current};
+    }
+    assert.equal(name,'admin_save_portal_fact_values');
+    if(args.p_version!==current.version || current.ready)return {error:{code:'PT409'}};
+    assert.equal(args.p_classification_version,missingTopic?2:1);
+    const progress={values:args.p_values,overall:args.p_overall,sessions:args.p_sessions};
+    if(!args.p_finish){
+      drafts++;
+      current={...current,version:'d'.repeat(64),portalProgress:progress};
+    }else{
+      if(conflict&&!preview)assert.deepEqual(progress.values,{'portal_booking_unknown:booking':'공예 체험은 현장접수','portal_information_conflict:hours':'개막공연 2026.12.7.(월) 19:00'});
+      if(!preview){
+        assert.equal(progress.overall,dance?'11:00~20:30':'15:00~19:30');
+        assert.equal(progress.sessions,conflict||missingTopic?'':dance?'개막공연 2026.12.7.(월) 19:00':'탱고 체험 15:30~17:30\n본 공연 18:00~19:30 (본 공연)');
+      }
+      writes++;
+      current={...ready,note:current.note,classificationVersion:current.classificationVersion,portalProgress:progress};
+    }
+    return {data:current};
+  };
+  const deps={authorize:async()=>({userId:'00000000-0000-4000-8000-000000000001'}),store:()=>new ClassificationStore({rpc})};
+  const server=createServer(async(req,res)=>{
+    try{
+      const url=new URL(req.url,origin);
+      if(req.method==='POST' && req.headers.origin!==origin){res.writeHead(403).end();return;}
+      if(url.pathname==='/'){
+        res.setHeader('Content-Security-Policy',"default-src 'self'; connect-src 'self'; style-src 'self' 'unsafe-inline'; img-src 'self' data:; frame-ancestors 'none'");
+        res.writeHead(200,{'content-type':'text/html; charset=utf-8'}).end('<!doctype html><html lang="ko"><meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1"><link rel="stylesheet" href="/style.css"><title>축제 사실 확인 · 로컬 합성 화면</title><main class="mx-auto max-w-7xl p-4"><p>로컬 합성 자료</p><div id="root"></div></main><script src="/bundle.js"></script></html>');return;
+      }
+      if(url.pathname==='/bundle.js'){res.writeHead(200,{'content-type':'text/javascript'}).end(bundle);return;}
+      if(url.pathname==='/style.css'){res.writeHead(200,{'content-type':'text/css'}).end(css);return;}
+      let json={report:null};
+      if(url.pathname==='/api/admin/review'){
+        const items=current.ready?[]:[{id:item.id,title:item.source.title,sourceName:item.source.name,status:'open',reasons:item.reasons}];
+        json={items,offset:0,total:items.length,hasMore:false,mode:'local-fixture'};
+      }else if(url.pathname==='/api/admin/ai-queue'){
+        json={mode:'local-fixture',checkedAt:'2026-12-07T03:00:00Z',items:current.ready?[fixture.queued]:[],observed:[],offset:0,waitingTotal:current.ready?1:0,hasMore:false};
+      }else if(url.pathname.endsWith('/facts/'+item.id))json={mode:'local-fixture',item};
+      else if(url.pathname.endsWith('/review-classification/'+item.id)){
+        const parts=[];
+        for await(const chunk of req)parts.push(chunk);
+        const post=req.method==='POST';
+        const reply=await classificationRequest(new Request(url,post?{method:'POST',headers:{origin,'content-type':'application/json'},body:Buffer.concat(parts).toString()}:{}),item.id,deps);
+        if(post&&loseReply){res.destroy();return;}
+        res.writeHead(reply.status,{'content-type':'application/json'}).end(await reply.text());return;
+      }
+      res.writeHead(200,{'content-type':'application/json'}).end(JSON.stringify(json));
+    }catch(e){console.error(e);res.writeHead(500).end();}
+  });
+  await new Promise((resolve,reject)=>server.once('error',reject).listen(preview?Number(process.env.PORTAL_PREVIEW_PORT||(conflict?4479:4478)):14477,'127.0.0.1',resolve));
+  origin='http://127.0.0.1:'+server.address().port;
+  return {origin,item,server,counts:()=>[drafts,writes]};
+}
+
+if(preview){
+  console.log('Local synthetic review: '+(await harness(true,false,process.argv.includes('--conflict'))).origin);
+}else{
+  const {before,native,ready}=JSON.parse(await readFile(path.join(root,'.next/cache/dance-festival-fixture.json'),'utf8'));
+  function disputed(field,basic,poster){
+    const issue={code:'portal_information_conflict',field,evidence:[basic,poster]};
+    const review={...native.collectionReview,issues:[issue],festival:{...native.collectionReview.festival,fields:[{field,value:basic}]}};
+    const body='[이미지 대체텍스트 · 이미지 대조 필요] poster_text\n'+poster;
+    return festivalFactFields(review,body,{...before,sourceReasons:[issue.code]}).find(f=>f.key===issue.code+':'+field);
+  }
+  assert.equal(disputed('hours','11:00~20:30','개막공연 2026.12.7.(월) 19:00. 개막공연 2026.12.8.(화) 18:00.'),undefined);
+  assert.deepEqual(disputed('hours','11:00~20:30','전체 행사 시간: 11:00~19:00').options.map(o=>o.value),['11:00~20:30','11:00~19:00']);
+  assert.deepEqual(disputed('fee','무료','입장료: 5,000원').options.map(o=>o.value),['무료','5,000원']);
+  assert.deepEqual(disputed('venue','행사장 A','문의처: 사무실 B').options,[]);
+  const command={facts:before.facts,filters:before.filters,note:before.note,revision:before.revision,version:before.version,classificationVersion:0};
+  const actor='00000000-0000-4000-8000-000000000001';
+  const calls=[];
+  const store=new ClassificationStore({rpc:async(name,args)=>{
+    calls.push(name);
+    if(name==='admin_review_reclassify')return {data:before};
+    if(name==='admin_review_detail')return {data:native};
+    assert.equal(name,'admin_save_portal_fact_values');assert.equal(args.p_finish,true);
+    return {data:ready};
+  }});
+  assert.ok((await store.save(before.id,command,actor)).ready);
+  assert.deepEqual(calls,['admin_review_reclassify','admin_review_detail','admin_save_portal_fact_values']);
+  for(const [detail,source] of [
+    [{...before,portalQueueAllowed:false},native],[{...before,ready:true},native],
+    [{...before,editable:false},native],[before,{...native,collectionReview:{...native.collectionReview,observedRevision:'a'.repeat(64)}}]
+  ]){
+    const guard=new ClassificationStore({rpc:async(name)=>{
+      if(name==='admin_review_classification_detail')return {data:detail};
+      assert.equal(name,'admin_review_detail');return {data:source};
+    }});
+    await assert.rejects(guard.saveFestivalFacts(before.id,{...command,classificationVersion:1,overall:'11:00~20:30',sessions:'',values:{}},actor),e=>e.code==='conflict');
+  }
+  console.log('PASS classification save to queue and four protected states');
+  const {chromium}=require(process.env.PLAYWRIGHT_MODULE||'playwright');
+  const browser=await chromium.launch({headless:true,executablePath:process.env.TEST_BROWSER_PATH});
+  try{
+    const initial=await harness(true,false,false,true);
+    const initialPage=await browser.newPage();
+    try{
+      await initialPage.route('**/*',r=>new URL(r.request().url()).origin===initial.origin?r.continue():r.abort());
+      await initialPage.goto(initial.origin);
+      await initialPage.getByRole('button',{name:initial.item.source.title,exact:false}).first().click();
+      await initialPage.locator('section[aria-label="분류에 필요한 입력"] button').first().click();
+      await initialPage.locator('[data-filter-key="topic"] select').selectOption('festival_exchange');
+      const applyDraft=initialPage.getByRole('button',{name:'초안에 적용',exact:true});
+      if(await applyDraft.isVisible())await applyDraft.click();
+      const save=initialPage.getByRole('button',{name:'사실 저장·재평가',exact:true});
+      await save.click({timeout:5000}).catch(async error=>{
+        throw new Error(error.message+'\n'+await initialPage.getByRole('region',{name:'선택한 항목 검토'}).innerText());
+      });
+      await initialPage.getByText('남은 0건',{exact:true}).waitFor({timeout:8000});
+      assert.deepEqual(initial.counts(),[0,1]);
+      console.log('PASS missing classification topic: one standard save, empty optional sessions, one job');
+    }finally{await initialPage.close();await new Promise(resolve=>initial.server.close(resolve));}
+    for(const scenario of ['yongsan','dance','conflict'])for(const lose of [false,true]){
+      const dance=scenario!=='yongsan', conflict=scenario==='conflict';
+      const {server,item,origin,counts}=await harness(dance,lose,conflict);
+      const page=await browser.newPage({viewport:{width:lose?360:1280,height:850}});
+      try{
+        await page.route('**/*',r=>new URL(r.request().url()).origin===origin?r.continue():r.abort());
+        page.setDefaultTimeout(10000);
+        const open=()=>page.getByRole('button',{name:item.source.title,exact:false}).first().click();
+        await page.goto(origin);
+        await open();
+        const form=page.getByRole('group',{name:'축제 사실 확인 마치기'});
+        const questions=page.getByRole('region',{name:'서울문화포털 수집 검토'});
+        const boxes=questions.getByRole('checkbox');
+        const submit=page.getByRole('button',{name:'사실 저장·재평가',exact:true});
+        assert.equal(await page.getByRole('button',{name:/저장된 값으로 AI 대기 등록|확인한 사실 저장/}).count(),0);
+        await submit.waitFor();
+        const sessions=form.getByLabel(/세부 회차/);
+        assert.ok(!await sessions.isVisible());
+        assert.equal(await boxes.count(),0);
+        assert.match(await form.innerText(),dance?/11:00~20:30/:/15:00~19:30/);
+        if(conflict){
+          assert.ok(await submit.isDisabled());
+          assert.equal(await questions.getByRole('textbox').count(),0);
+          const timing=questions.locator('fieldset').filter({has:page.getByRole('radio')});
+          assert.equal(await timing.getByRole('radio').count(),2);
+          assert.equal(await timing.locator(':checked').count(),0);
+          assert.match(await timing.innerText(),/포스터 대체문구/);
+          await questions.getByRole('button',{name:'확인한 값 입력',exact:true}).click();
+          const booking=questions.getByLabel('직접 입력 · 활동별 신청 방법');
+          await booking.fill('공예 체험은 현장접수');
+          assert.deepEqual(counts(),[0,0]);
+          await submit.click();
+          if(lose)await page.getByRole('button',{name:/저장 상태 확인/}).click();
+          await page.getByText('확인한 사실이 저장됐습니다. 남은 질문을 확인해 주세요.').waitFor();
+          assert.deepEqual(counts(),[1,0]);
+          await page.reload();await open();await submit.waitFor();
+          await page.getByText(/저장된 값 · 신청 방법 · 공예 체험은 현장접수/).click();
+          assert.equal(await booking.inputValue(),'공예 체험은 현장접수');
+          await timing.getByRole('button',{name:'다른 값 입력'}).click();
+          await timing.getByLabel(/직접 입력/).fill('임시 입력');
+          await timing.getByRole('button',{name:'미확인으로 남기기'}).click();
+          assert.ok(await submit.isDisabled());
+          await timing.getByRole('radio',{name:/19:00/}).check();
+          assert.ok(!await timing.getByRole('textbox').count());
+          assert.ok(await page.evaluate(()=>document.documentElement.scrollWidth<=innerWidth));
+          await page.screenshot({path:path.join(root,'.next/cache',lose?'dance-conflict-mobile.png':'dance-conflict-desktop.png'),fullPage:true});
+        }else{
+          assert.equal(await questions.getByRole('textbox').count(),0);
+          assert.ok(await submit.isDisabled());assert.deepEqual(counts(),[0,0]);
+          assert.ok(await page.evaluate(()=>document.documentElement.scrollWidth<=innerWidth));
+          if(dance)await page.screenshot({path:path.join(root,'.next/cache',lose?'dance-mobile.png':'dance-desktop.png'),fullPage:true});
+          await form.getByText('세부 일정 추가(선택)').click();
+          if(dance)await sessions.fill('개막공연 2026.12.7.(월) 19:00');
+          else{
+            assert.equal(await sessions.inputValue(),'탱고 체험 15:30~17:30\n본 공연 18:00~19:30');
+            await sessions.fill((await sessions.inputValue())+' (본 공연)');
+          }
+        }
+        await submit.click({trial:true});
+        // Dispatch two clicks before the disabled state can render.
+        await submit.evaluate(button=>{button.click();button.click();});
+        if(lose)await page.getByRole('button',{name:/저장 상태 확인/}).click();
+        await page.getByText('사실 확인을 마치고 AI 작업 대기에 등록했습니다.').waitFor();
+        await page.getByText('남은 0건',{exact:true}).waitFor();
+        await page.getByRole('button',{name:'AI 작업 대기',exact:true}).click();
+        const row=page.getByRole('region',{name:'AI 작업 대기',exact:true}).getByText(item.source.title,{exact:true});
+        await row.waitFor();assert.equal(await row.count(),1);assert.deepEqual(counts(),[conflict?1:0,1]);
+        console.log('PASS '+scenario+' · '+item.source.title+' · '+(lose?'360px, lost replies':'1280px'));
+      }finally{await page.close();await new Promise(resolve=>server.close(resolve));}
+    }
+  }finally{await browser.close();}
+}
