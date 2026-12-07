@@ -13,14 +13,32 @@ const preview=process.argv.includes('--preview');
 const cssFile=path.join(root,'app/globals.css');
 const css=(await require('postcss')([require('@tailwindcss/postcss')({base:root})]).process(await readFile(cssFile,'utf8'),{from:cssFile})).css;
 
-async function harness(dance,loseReply=false,conflict=false,missingTopic=false){
+function setMagok(native){
+    native.source.title='[강서구] 2026 마곡위시빌리지';
+    const basic='점등식: 2026.11.27 18:30~19:00 / 경관조명: 매일 17:00~22:00';
+    const detail='점등식과 경관조명을 운영합니다.\n경관조명: 매일 17:00~23:00';
+    const alt='점등식: 2026.11.27 18:30~19:00';
+    const review=native.collectionReview;
+    review.festival.fields.find(f=>f.field==='hours').value=basic;
+    native.source.body='[상세 본문] description\n'+detail+'\n\n[이미지 대체텍스트 · 이미지 대조 필요] poster_text\n'+alt;
+    review.issues.find(i=>i.field==='hours').evidence=[basic,alt];
+    review.issues.find(i=>i.field==='poster_text').evidence=[alt];
+    review.issues.find(i=>i.field==='scope').evidence=[detail];
+  return native;
+}
+
+async function harness(dance,loseReply=false,conflict=false,missingTopic=false,magok=false){
   const file=dance?'dance-festival-fixture.json':'festival-candidate-fixture.json';
   const fixture=JSON.parse(await readFile(path.join(root,'.next/cache',file),'utf8'));
   const {before,ready,native}=fixture;
+  if(magok){
+    setMagok(native);
+    fixture.queued.title=native.source.title;
+  }
   if(conflict){
     const alt='개막공연 2026.12.7.(월) 19:00. 개막공연 2026.12.7.(월) 18:00.';
     const review=native.collectionReview;
-    native.source.body='[상세 본문] description\n개막공연을 선보입니다.\n\n[이미지 대체텍스트 · 이미지 대조 필요] poster_text\n'+alt;
+    native.source.body='[상세 본문] description\n개막공연을 선보입니다. 입장은 사전예약 필수입니다.\n입장은 예약 없이 가능합니다.\n\n[이미지 대체텍스트 · 이미지 대조 필요] poster_text\n'+alt;
     review.issues.find(i=>i.field==='poster_text').evidence=[alt];
     review.issues.find(i=>i.field==='scope').evidence=[alt];
     review.issues.find(i=>i.field==='hours').evidence=['11:00~20:30',alt];
@@ -47,8 +65,10 @@ async function harness(dance,loseReply=false,conflict=false,missingTopic=false){
       drafts++;
       current={...current,version:'d'.repeat(64),portalProgress:progress};
     }else{
-      if(conflict&&!preview)assert.deepEqual(progress.values,{'portal_booking_unknown:booking':'공예 체험은 현장접수','portal_information_conflict:hours':'개막공연 2026.12.7.(월) 19:00'});
-      if(!preview){
+      if(conflict&&!preview)assert.deepEqual(progress.values,{'portal_information_conflict:booking':'입장은 사전예약 필수','portal_information_conflict:hours':'개막공연 2026.12.7.(월) 19:00'});
+      if(magok&&!preview){
+        assert.deepEqual(progress,{values:{'portal_information_conflict:hours_ab':'경관조명 매일 17:00~23:00'},overall:'',sessions:''});
+      }else if(!preview){
         assert.equal(progress.overall,dance?'11:00~20:30':'15:00~19:30');
         assert.equal(progress.sessions,conflict||missingTopic?'':dance?'개막공연 2026.12.7.(월) 19:00':'탱고 체험 15:30~17:30\n본 공연 18:00~19:30 (본 공연)');
       }
@@ -92,9 +112,31 @@ async function harness(dance,loseReply=false,conflict=false,missingTopic=false){
 }
 
 if(preview){
-  console.log('Local synthetic review: '+(await harness(true,false,process.argv.includes('--conflict'))).origin);
+  console.log('Local synthetic review: '+(await harness(true,false,process.argv.includes('--conflict'),false,process.argv.includes('--magok'))).origin);
 }else{
   const {before,native,ready}=JSON.parse(await readFile(path.join(root,'.next/cache/dance-festival-fixture.json'),'utf8'));
+  const magok=setMagok(structuredClone(native));
+  const magokFields=(source,detail=before)=>festivalFactFields(source.collectionReview,source.source.body,detail,'2026-12-07');
+  assert.equal(magokFields(magok).length,1);
+  const consistent=structuredClone(magok);
+  consistent.source.body=consistent.source.body.replace('23:00','22:00');
+  assert.deepEqual(magokFields(consistent),[]);
+  const facility=structuredClone(consistent);
+  facility.collectionReview.festival.facilityOnly=true;
+  assert.ok(magokFields(facility).some(f=>f.issue.field==='scope'));
+  const contrasting=structuredClone(consistent);
+  contrasting.source.body=contrasting.source.body.replace('점등식과 경관조명을 운영합니다.', '점등식은 예약 없이 관람합니다. 공예 체험은 사전예약 필수입니다.');
+  assert.deepEqual(magokFields(contrasting),[]);
+  contrasting.source.body=contrasting.source.body.replace('점등식은 예약 없이', '공예 체험은 예약 없이');
+  assert.equal(magokFields(contrasting).filter(f=>f.issue.field==='booking').length,1);
+  const double=structuredClone(magok);
+  double.source.body=double.source.body.replace('poster_text\\n점등식: 2026.11.27 18:30','poster_text\\n점등식: 2026.11.27 18:00');
+  for(const issue of double.collectionReview.issues)issue.evidence=issue.evidence.map(v=>v.startsWith('점등식:')&&!v.includes('/')?v.replace('18:30','18:00'):v);
+  const disputes=magokFields(double);
+  assert.equal(disputes.length,2);
+  assert.equal(new Set(disputes.map(q=>q.key)).size,2);
+  assert.ok(disputes.find(q=>q.title.startsWith('점등식')).options.some(o=>o.value.includes('세부 시각 생략')));
+  console.log('PASS consistent activities, facility-only, independent booking conditions, contradictory booking, two separate clock conflicts');
   function disputed(field,basic,poster){
     const issue={code:'portal_information_conflict',field,evidence:[basic,poster]};
     const review={...native.collectionReview,issues:[issue],festival:{...native.collectionReview.festival,fields:[{field,value:basic}]}};
@@ -131,6 +173,39 @@ if(preview){
   const {chromium}=require(process.env.PLAYWRIGHT_MODULE||'playwright');
   const browser=await chromium.launch({headless:true,executablePath:process.env.TEST_BROWSER_PATH});
   try{
+    for(const mobile of [false,true]){
+      const {server,item,origin,counts}=await harness(true,mobile,false,false,true);
+      const page=await browser.newPage({viewport:{width:mobile?360:1280,height:850}});
+      try{
+        await page.route('**/*',r=>new URL(r.request().url()).origin===origin?r.continue():r.abort());
+        await page.goto(origin);
+        await page.getByRole('button',{name:item.source.title}).first().click();
+        await page.getByText('AI 대기 전 확인할 항목 1건',{exact:true}).waitFor();
+        await page.getByRole('button',{name:/경관조명.*종료 시각 확인/}).click();
+        const question=page.getByRole('group',{name:/경관조명.*종료 시각 확인/});
+        assert.equal(await question.getByRole('radio').count(),2);
+        assert.equal(await page.getByText('어떤 활동에 예약이 필요한가요?',{exact:true}).count(),0);
+        assert.equal(await page.getByText('어떤 문화·체험 활동이 열리나요?',{exact:true}).count(),0);
+        const quotes=question.locator('xpath=ancestor::section[1]').locator('li');
+        assert.match(await quotes.first().innerText(),/기본 정보.*22:00/s);
+        assert.match(await quotes.last().innerText(),/상세 본문.*23:00/s);
+        const [left,right]=await Promise.all([quotes.first().boundingBox(),quotes.last().boundingBox()]);
+        assert.ok(mobile?left.y<right.y:left.x<right.x&&left.y===right.y);
+        assert.ok(await page.evaluate(()=>document.documentElement.scrollWidth<=innerWidth));
+        await page.screenshot({path:path.join(root,'.next/cache',mobile?'magok-mobile.png':'magok-desktop.png'),fullPage:true});
+        await question.getByRole('radio',{name:/23:00/}).check();
+        await page.getByText('AI 대기 전 확인할 항목 0건',{exact:true}).waitFor();
+        await page.getByRole('button',{name:'사실 저장·재평가',exact:true}).evaluate(b=>{b.click();b.click();});
+        if(mobile)await page.getByRole('button',{name:/저장 상태 확인/}).click();
+        await page.getByText('남은 0건',{exact:true}).waitFor();
+        await page.getByRole('button',{name:'AI 작업 대기',exact:true}).click();
+        const entry=page.getByRole('region',{name:'AI 작업 대기',exact:true}).getByText(item.source.title,{exact:true});
+        await entry.waitFor();
+        assert.equal(await entry.count(),1);
+        assert.deepEqual(counts(),[0,1]);
+        console.log('PASS Magok: 1 blocker -> 0, 1 queued job; '+(mobile?'360px lost reply':'1280px'));
+      }finally{await page.close();await new Promise(resolve=>server.close(resolve));}
+    }
     const initial=await harness(true,false,false,true);
     const initialPage=await browser.newPage();
     try{
@@ -170,7 +245,8 @@ if(preview){
         assert.equal(await boxes.count(),0);
         assert.match(await form.innerText(),dance?/11:00~20:30/:/15:00~19:30/);
         if(conflict){
-          assert.ok(await submit.isDisabled());
+          await submit.waitFor();
+          await page.waitForFunction(()=>[...document.querySelectorAll('button')].some(b=>b.textContent==='사실 저장·재평가' && b.disabled));
           assert.equal(await questions.getByRole('textbox').count(),0);
           const timing=questions.locator('fieldset').filter({has:page.getByRole('radio')});
           assert.equal(await timing.getByRole('radio').count(),2);
@@ -178,26 +254,27 @@ if(preview){
           assert.match(await timing.innerText(),/포스터 대체문구/);
           await questions.getByRole('button',{name:'확인한 값 입력',exact:true}).click();
           const booking=questions.getByLabel('직접 입력 · 활동별 신청 방법');
-          await booking.fill('공예 체험은 현장접수');
+          await booking.fill('입장은 사전예약 필수');
           assert.deepEqual(counts(),[0,0]);
           await submit.click();
           if(lose)await page.getByRole('button',{name:/저장 상태 확인/}).click();
           await page.getByText('확인한 사실이 저장됐습니다. 남은 질문을 확인해 주세요.').waitFor();
           assert.deepEqual(counts(),[1,0]);
           await page.reload();await open();await submit.waitFor();
-          await page.getByText(/저장된 값 · 신청 방법 · 공예 체험은 현장접수/).click();
-          assert.equal(await booking.inputValue(),'공예 체험은 현장접수');
+          await page.getByText(/저장된 값 · 신청 방법 · 입장은 사전예약 필수/).click();
+          assert.equal(await booking.inputValue(),'입장은 사전예약 필수');
           await timing.getByRole('button',{name:'다른 값 입력'}).click();
           await timing.getByLabel(/직접 입력/).fill('임시 입력');
           await timing.getByRole('button',{name:'미확인으로 남기기'}).click();
-          assert.ok(await submit.isDisabled());
+          await submit.locator('visible=true').waitFor();
+          await page.waitForFunction(()=>[...document.querySelectorAll('button')].some(b=>b.textContent==='사실 저장·재평가' && b.disabled));
           await timing.getByRole('radio',{name:/19:00/}).check();
           assert.ok(!await timing.getByRole('textbox').count());
           assert.ok(await page.evaluate(()=>document.documentElement.scrollWidth<=innerWidth));
           await page.screenshot({path:path.join(root,'.next/cache',lose?'dance-conflict-mobile.png':'dance-conflict-desktop.png'),fullPage:true});
         }else{
           assert.equal(await questions.getByRole('textbox').count(),0);
-          assert.ok(await submit.isDisabled());assert.deepEqual(counts(),[0,0]);
+          assert.ok(await submit.isEnabled());assert.deepEqual(counts(),[0,0]);
           assert.ok(await page.evaluate(()=>document.documentElement.scrollWidth<=innerWidth));
           if(dance)await page.screenshot({path:path.join(root,'.next/cache',lose?'dance-mobile.png':'dance-desktop.png'),fullPage:true});
           await form.getByText('세부 일정 추가(선택)').click();

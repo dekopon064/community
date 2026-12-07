@@ -79,7 +79,8 @@ def main():
     def confirm(d):
         return rpc('admin_save_portal_fact_values',sid,rev,d['version'],1,{'portal_information_conflict:hours':'본 공연 18:00~19:30'},'15:00~19:30',
                    '탱고 체험 15:30~17:30\n본 공연 18:00~19:30',True,ACTOR)
-    sql(next(MIGRATIONS.glob('20261207051243_*')).read_text(encoding='utf8'))
+    sql(next(MIGRATIONS.glob('*_portal_fact_review_progress.sql')).read_text(encoding='utf8'))
+    sql(next(MIGRATIONS.glob('*_portal_scoped_festival_hours.sql')).read_text(encoding='utf8'))
     blocked=detail()
     rejected(lambda:rpc('admin_save_portal_fact_values',sid,rev,blocked['version'],1,{},'','',False,ACTOR),'portal_permission_required')
     rejected(lambda:confirm(saved),'portal_permission_required')
@@ -241,6 +242,27 @@ def main():
     fixture=dict(before=before,partial=partial,ready=ready,native=native,queued=rows[0],queueReview=rpc('admin_ai_queue_review_detail',rows[0]['jobId']))
     (folder/'dance-festival-fixture.json').write_text(json.dumps(fixture,ensure_ascii=False),encoding='utf8')
     print('PASS dance festival: partial review 1/queue 0 -> review 0/queue 1 with empty sessions, duplicate final rejected',flush=True)
+
+    title='[강서구] 2026 마곡위시빌리지'
+    basic='점등식: 2026.11.27 18:30~19:00 / 경관조명: 매일 17:00~22:00'
+    body='점등식과 경관조명을 운영합니다.\n경관조명: 매일 17:00~23:00'
+    page=html(hours=basic,body=body,alt='점등식: 2026.11.27 18:30~19:00').replace('합성 문화 행사 160138',title)
+    page=page.replace('2026-11-14 ~ 2026-11-15','2026-11-27 ~ 2026-12-28')
+    event=parse_detail(page,URL.replace('160138','160011'))
+    review=assess(event)
+    sid=rpc('observe_culture_portal_event',run,event,review)['sourceItemId']
+    initial=detail()
+    facts.update(eventStart='2026-11-27',eventEnd='2026-12-28')
+    filters['schedule']['value']['occurrences']=[{'start':{'value':facts['eventStart'],'precision':'day'},'end':{'value':facts['eventEnd'],'precision':'day'}}]
+    before=rpc('admin_review_reclassify',sid,initial['revision'],initial['version'],0,facts,filters,'기존 입력',ACTOR)
+    answer={'portal_information_conflict:hours_ab':'경관조명 매일 17:00~23:00'}
+    def save_magok():
+        return rpc('admin_save_portal_fact_values',sid,before['revision'],before['version'],1,answer,'','',True,ACTOR)
+    ready=save_magok()
+    assert ready['ready'] and ready['portalProgress']==dict(values=answer,overall='',sessions='')
+    rejected(save_magok,'classification_conflict')
+    assert sum(j['sourceItemId']==sid for j in rpc('admin_review_ai_queue',0,25,'{}')['items'])==1
+    print('PASS Magok: scoped correction without an overall clock, duplicate rejected, one queued job',flush=True)
 
 
 

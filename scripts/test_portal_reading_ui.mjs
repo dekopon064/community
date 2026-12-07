@@ -76,7 +76,7 @@ if(preview){
       assert.deepEqual(await task.getByRole('button').allTextContents(),['진행 방식 입력','대표 분야 입력','개최 지역 입력']);
       const questions=panel.getByRole('region',{name:'서울문화포털 수집 검토'});
       assert.deepEqual(await questions.getByRole('heading',{level:4}).allTextContents(),[
-        '문화·체험 행사에 해당하나요?','어떤 활동에 예약이 필요한가요?','포스터에서 따로 확인할 안내가 있나요?','운영 시간은 각각 어떤 활동과 요일에 적용되나요?'
+        '문화·체험 행사에 해당하나요?','운영 시간은 각각 어떤 활동과 요일에 적용되나요?'
       ]);
       const basic=questions.getByText('공식 축제 목록의 기본 정보',{exact:true});
       const period=questions.getByText('2026-08-29 ~ 2026-11-30',{exact:true});
@@ -86,7 +86,7 @@ if(preview){
       await scope.getByRole('link',{name:'포스터 원문 보기'}).click();
       assert.match(await page.locator(':focus').innerText(),/야외전시/);
       await questions.getByText('포스터 대체문구 원문 보기',{exact:true}).click();
-      assert.equal(await questions.getByRole('link',{name:'행사 홈페이지에서 확인'}).getAttribute('href'),homepages[0]);
+      assert.equal(await questions.getByRole('heading',{name:'어떤 활동에 예약이 필요한가요?'}).count(),0);
       const hours=questions.locator('section').filter({has:page.getByRole('heading',{name:/운영 시간/})});
       assert.match(await hours.innerText(),/일 14:00/);
       assert.match(await hours.innerText(),/조각놀이터[^\n]+16:00/);

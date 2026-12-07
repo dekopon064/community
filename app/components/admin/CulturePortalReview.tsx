@@ -48,7 +48,7 @@ export default function CulturePortalReview({review,url='',body='',reasons=[],qu
           {posterRefs.map(index=><span key={index} className="text-sm">{posterLink(index,posterRefs.length===1?'포스터 원문 보기':'포스터 원문 '+(index+1)+' 보기')}</span>)}
           {booking&&officialPage&&<a className="text-sm underline underline-offset-4" target="_blank" rel="noopener noreferrer" href={officialPage}>{homepages.length?'행사 홈페이지에서 확인':'서울문화포털 원문에서 확인'}</a>}
         </div>
-        {comparison.length>0&&<ul className="mt-1 space-y-1 border-l-2 border-info-rule pl-3 text-sm">{comparison}</ul>}
+        {comparison.length>0&&<ul className={issue.field==="hours"&&citations.length>1?"mt-2 grid gap-2 text-sm sm:grid-cols-2 [&>li]:border-l-2 [&>li]:pl-3":"mt-1 space-y-1 border-l-2 border-info-rule pl-3 text-sm"}>{comparison}</ul>}
         {!citations.length&&(!booking||!officialPage)&&<p className="text-sm text-info-muted">{!issue.evidence.length?'수집된 근거 없음 · ':''}{officialPage?'공식 원문에서 확인하세요.':'보존된 원문을 확인하세요.'}</p>}
         {fieldAction?.(issue.field)}
         {questionAction?.(key,question)}

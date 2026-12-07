@@ -1,6 +1,6 @@
 import { festivalFactCommand, classificationMissing, classificationCommand, classificationDetail, classificationApplyCommand } from './classification';
 import { ReviewFailure } from './contracts';
-import {festivalFactFields,festivalConfirmable,initialFestivalSchedule} from './festivalFactFields';
+import {festivalOutstanding,festivalFactFields,festivalConfirmable,initialFestivalSchedule} from './festivalFactFields';
 import {DatabaseReviewStore, type RpcClient} from './database-store';
 
 export class ClassificationStore {
@@ -41,11 +41,11 @@ export class ClassificationStore {
       c={...c,overall:draft.overall,sessions:draft.sessions,values:current.portalProgress?.values??{}};
     }
     const fields=festivalFactFields(source.collectionReview,source.source.body,current);
-    if(Object.keys(c.values).some(k=>!fields.some(f=>f.key===k)))throw new ReviewFailure('invalid_input');
+    if(Object.keys(c.values).some(k=>!fields.some(f=>f.key===k) && current.portalProgress?.values[k]!==c.values[k]))throw new ReviewFailure('invalid_input');
+    c={...c,values:{...Object.fromEntries(Object.entries(current.portalProgress?.values??{}).filter(([key])=>!fields.some(f=>f.key===key))),...c.values}};
     const wholeField=fields.find(f=>f.wholeHours);
     if(wholeField)c={...c,overall:c.values[wholeField.key]??''};
-    const finish=fields.every(f=>c.values[f.key]) &&
-      (!source.collectionReview.issues.some(i=>i.field==='hours')||!!c.overall) &&
+    const finish=!festivalOutstanding(fields,c.values).length &&
       !classificationMissing(current.facts,current.filters).length && current.sourceReasons.every(r=>festivalConfirmable.has(r));
     if(afterClassification&&!finish)return current;
     return this.invoke('admin_save_portal_fact_values',{p_id:id,p_revision:c.revision,p_version:c.version,
