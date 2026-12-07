@@ -1,7 +1,7 @@
 import type { PortalReview } from './portalReading';
 
-type TimeQuote = { source:string; quote:string; value:string; start:string; end:string; poster?:number };
-type Activity = { name:string; day:string; quotes:TimeQuote[]; corroborated:boolean };
+type TimeQuote = { source:string; quote:string; value:string; start:string; end:string; poster?:number; offset:number; raw:string; text:string };
+type Activity = { name:string; day:string; quotes:TimeQuote[]; occurrences:TimeQuote[]; corroborated:boolean };
 const clock = /(?<!\d)([01]?\d|2[0-3]):([0-5]\d)\s*[~～–-]\s*([01]?\d|2[0-3]):([0-5]\d)(?!\d)/g;
 const date = /(?:(\d{4})\s*[./년-]\s*)?(\d{1,2})\s*[./월-]\s*(\d{1,2})(?:일|\.)?(?:\s*\([월화수목금토일]\))?\s*[:：]?$/;
 const frequency = /(?:매일|평일|주말|[월화수목금토일]요일)\s*[:：]?$/;
@@ -36,14 +36,20 @@ function extract(text:string, source:string, year:string, anchors:Activity[], po
     // cannot establish that two times describe the same activity.
     if(!/^[가-힣A-Za-z][가-힣A-Za-z0-9 ]{0,29}$/.test(name)||genericHours.test(name)||/신청|접수|문의|마감|행사 시간|운영\s*시간/.test(name))continue;
     const label=[name,d?.[0]??weekday].filter(Boolean).join(' ');
-    rows.push({name,day,label,time:{source,quote:prefix+' '+match[0],value:label+' '+start+'~'+end,start,end,poster}});
+    rows.push({name,day,label,time:{source,quote:prefix+' '+match[0],value:label+' '+start+'~'+end,start,end,poster,
+      offset:match.index,raw:match[0],text}});
   }
   return rows;
 }
 
 // A mixed schedule has no single festival-wide clock. Compare explicitly scoped
 // ranges across sources; defer incomplete or ambiguous parsing to the normal review.
-export function scopedFestivalHours(review:PortalReview, description:string[], posters:string[], year:string){
+export function scopedFestivalHours(review:PortalReview, description:string[], posters:string[], year?:string){
+  if(year===undefined){
+    const dates=review.festival?.fields.find(f=>f.field==='period')?.value.match(/\d{4}-\d{2}-\d{2}/g)??[];
+    const years=new Set(dates.map(date=>date.slice(0,4)));
+    year=years.size===1?dates[0]?.slice(0,4)??'':'';
+  }
   const basic=review.festival?.fields.filter(f=>f.field==='hours').map(f=>f.value)??[];
   const activities=new Map<string,Activity>();
   const entries=[...basic.map(text=>({text,source:'기본 정보',poster:undefined})),
@@ -57,9 +63,10 @@ export function scopedFestivalHours(review:PortalReview, description:string[], p
     if((source==='기본 정보'&&!spans.length)||clocks!==spans.length*2)return null;
     for(const {name,day,time} of spans){
       const key=name.replace(/\s+/g,'')+'|'+day;
-      const existing=activities.get(key)??{name,day,quotes:[],corroborated:false};
+      const existing=activities.get(key)??{name,day,quotes:[],occurrences:[],corroborated:false};
       if(source!=='기본 정보'&&existing.quotes[0]?.source==='기본 정보')existing.corroborated=true;
       if(!existing.quotes.some(q=>q.start===time.start&&q.end===time.end))existing.quotes.push(time);
+      existing.occurrences.push(time);
       activities.set(key,existing);
     }
   }

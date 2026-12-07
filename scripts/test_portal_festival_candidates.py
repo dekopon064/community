@@ -1,5 +1,6 @@
 """Reviewed festival -> queue -> private candidate -> operator publication, isolated local PostgreSQL."""
 import json
+import subprocess
 import socket
 from concurrent.futures import ThreadPoolExecutor
 from pathlib import Path
@@ -81,6 +82,7 @@ def main():
                    '탱고 체험 15:30~17:30\n본 공연 18:00~19:30',True,ACTOR)
     sql(next(MIGRATIONS.glob('*_portal_fact_review_progress.sql')).read_text(encoding='utf8'))
     sql(next(MIGRATIONS.glob('*_portal_scoped_festival_hours.sql')).read_text(encoding='utf8'))
+    sql(next(MIGRATIONS.glob('*_portal_candidate_session_notices.sql')).read_text(encoding='utf8'))
     blocked=detail()
     rejected(lambda:rpc('admin_save_portal_fact_values',sid,rev,blocked['version'],1,{},'','',False,ACTOR),'portal_permission_required')
     rejected(lambda:confirm(saved),'portal_permission_required')
@@ -284,6 +286,109 @@ def main():
         for clock in ['22:00','23:00','18:00','18:30']:
             assert (clock in translation_schedule)==(clock in hours),translation_schedule
         print('PASS Magok '+hours+': concurrent save + stale retry, one queued job, worker confirmed facts and translation schedule',flush=True)
+
+    sample=json.loads((ROOT/'scripts/fixtures/culture_portal/dance-review.json').read_text(encoding='utf8'))
+    for index,choice in enumerate([None,'생략']):
+        key=['160338','990031','990032','990033'][index]
+        body='남산국악당 공연장과 천우각 무대에서 한국춤 공연과 체험이 열립니다.'
+        if choice: body+='\n'+sample['otherSource']
+        page=html(key=key,hours=sample['overall'],body=body,alt=sample['poster'])
+        page=page.replace('합성 문화 행사 '+key,'2026 서울 한국춤 페스티벌').replace('2026-11-14 ~ 2026-11-15','2026-12-07 ~ 2026-12-08')
+        event=parse_detail(page,URL.replace('160138',key))
+        sid=rpc('observe_culture_portal_event',run,event,assess(event))['sourceItemId']
+        initial=detail()
+        facts.update(eventStart='2026-12-07',eventEnd='2026-12-08')
+        filters['schedule']['value']['occurrences']=[{'start':{'value':facts['eventStart'],'precision':'day'},'end':{'value':facts['eventEnd'],'precision':'day'}}]
+        before=rpc('admin_review_reclassify',sid,initial['revision'],initial['version'],0,facts,filters,'기존 입력',ACTOR)
+        native=rpc('admin_review_detail','facts',sid)
+        decisions={}
+        # Use the same extractor as the actual server before the SQL transaction.
+        probe="""import {registerHooks} from 'node:module';import fs from 'node:fs';
+registerHooks({resolve(s,c,n){try{return n(s,c)}catch(e){if(s.startsWith('.')&&!s.endsWith('.ts'))return n(s+'.ts',c);throw e}}});
+const {festivalSessionReview}=await import('./app/lib/review/festivalSessions.ts');
+const n=JSON.parse(fs.readFileSync(0,'utf8'));console.log(JSON.stringify(festivalSessionReview(n.collectionReview,n.source.body).conflicts));"""
+        notices=json.loads(subprocess.run(['node','--experimental-transform-types','--input-type=module','-e',probe],cwd=ROOT,
+            input=json.dumps(native).encode(),capture_output=True,check=True).stdout)
+        assert len(notices)==int(bool(choice))
+        sessions='2026-12-07 개막공연 19:00'
+        sessions+='\n2026-12-08 춤.씬 19:00'
+        def submit():
+            args=[sid,before['revision'],before['version'],1,decisions,sample['overall'],sessions,True,ACTOR]
+            return rpc('admin_save_portal_session_review',*args,notices) if notices else rpc('admin_save_portal_fact_values',*args)
+        def attempt(_):
+            try:return submit()
+            except RuntimeError as error:
+                assert 'classification_conflict' in str(error)
+                return None
+        with ThreadPoolExecutor(max_workers=2) as pool:
+            ready,=[r for r in pool.map(attempt,range(2)) if r]
+        rejected(submit,'classification_conflict')
+        assert ready==detail() and ready['ready'] and ready['facts']==before['facts'] and ready['filters']==before['filters']
+        row,=[j for j in rpc('admin_review_ai_queue',0,25,'{}')['items'] if j['sourceItemId']==sid]
+        assert sid not in [r['id'] for r in rpc('admin_review_list','facts',0,25)]
+        if index<2:
+            snapshot=dict(native=native,before=before,ready=ready,queued=row,queueReview=rpc('admin_ai_queue_review_detail',row['jobId']))
+            filename='dance-dual' if choice else 'dance-single'
+            (folder/(filename+'-fixture.json')).write_text(json.dumps(snapshot,ensure_ascii=False),encoding='utf8')
+        args=','.join(map(literal,[row['jobId'],sid,before['revision'],1,'fixture',300]))
+        context=json.loads(sql('begin;select public.claim_queued_classification_no_retry('+args+');rollback;'))
+        payload=json.loads(classification_input(context))
+        assert payload['confirmedFestivalFacts']==decisions
+        assert '7.(월) 19:00' in payload['sourceText'] and '2회차: 15:00~15:50' in payload['sourceText']
+        if choice:
+            assert '12.8.(화) 19:00' not in payload['sourceText'] and '8.(화) 17:00' not in payload['sourceText']
+            assert '춤.씬 19:00' not in payload['confirmedFestivalSchedule']['sessions']
+            assert '춤.씬 19:00' in ready['portalProgress']['sessions']
+        else:
+            assert '12.8.(화) 19:00' in payload['sourceText']
+        ja_input=protected_sections(context)['[일정 안내]']
+        if choice:
+            expected='2026-12-08 춤.씬'+(' 시작 시각 '+choice if choice!='생략' else '')
+            assert '- '+expected in ja_input.splitlines(),ja_input
+            assert '춤.씬 19:00' not in ja_input
+        assert '개막공연 19:00' in ja_input and sample['overall'] in ja_input
+        print('PASS Dance festival SQL concurrent save, one job and reviewed schedule for '+str(choice),flush=True)
+        from ingest.reclassification_ai import process_reclassified_job
+        def summarize(payload,url,*,title):
+            assert ('omittedSessionTimes' in json.loads(payload))==bool(choice)
+            summary='춤.씬, 17:00에 공연을 소개합니다.' if choice else '춤.씬 19:00 공연을 소개합니다.'
+            main='개막공연 19:00 공연이 열립니다.'+(' 춤.씬도 열립니다.' if choice else '')
+            return '[한 줄 요약]\n'+summary+'\n[주요 내용]\n'+main,'success','fake-model'
+        def translate(title,ko):
+            assert '개막공연 19:00' in ko
+            if choice: assert '춤.씬 17:00' not in ko and '춤.씬 19:00' not in ko
+            ja=ko
+            for a,b in [('한 줄 요약','要約'),('일정 안내','日程案内'),('주요 내용','主な内容'),('춤.씬','ダンスシーン'),('공연을 소개합니다.','公演を紹介します。'),
+                        ('공연이 열립니다.','公演が開催されます。'),('개막공연','開幕公演'),('전체 행사 시간','イベント全体の時間'),('개최 기간','開催期間'),
+                        ('활동별 일정','個別の回'),('진행 방식','実施形式'),('오프라인','会場')]:
+                ja=ja.replace(a,b)
+            if choice:
+                assert '17:00' not in ko.split('[일정 안내]')[0]
+                ja=ja.replace('ダンスシーン, 公演','ダンスシーン, 17時 公演')
+                assert '17時' in ja
+                original='開幕公演 19:00 公演が開催されます。 ダンスシーン도 열립니다.'
+                assert original in ja
+                ja=ja.replace(original,'開幕公演が開催されます。ダンスシーンは19時に開催されます。')
+            return '2026 ソウル韓国舞踊フェスティバル',ja,'success','fake-model'
+        # The clock comparison is deterministic and does not require a quality provider.
+        result=process_reclassified_job(ProgramAIAdapter(invoke),source_item_id=sid,revision=before['revision'],
+            classification_version=1,summarize_ko=summarize,translate_ja=translate,worker_id='local-dance',
+            no_retry=True,queued_job_id=row['jobId'])
+        assert result.completed==1,result
+        cid=sql("select id from machimoa_review.curation_candidates where source='seoul_culture_portal' and source_item_id="+literal(key))
+        candidate=rpc('admin_review_detail','candidates',cid)
+        content=candidate['content']
+        assert '개막공연 19:00' in content['contentKo'] and '開幕公演 19:00' in content['contentJa']
+        if choice:
+            assert not any('17:00' in content[k] or '17時' in content[k] for k in ['summaryKo','summaryJa','contentKo','contentJa'])
+            assert 'ダンスシーンは19時' not in content['contentJa']
+            assert '2026-12-07 開幕公演 19:00' in content['contentJa']
+        assert rpc('admin_portal_candidate_session_notices',cid)==notices
+        snapshot.update(candidate=candidate,notices=notices)
+        (folder/(filename+'-fixture.json')).write_text(json.dumps(snapshot,ensure_ascii=False),encoding='utf8')
+        rpc('admin_review_save_candidate',cid,candidate['revision'],candidate['version'],dict(content,summaryKo='춤 공연을 소개합니다.'),ACTOR)
+        assert rpc('admin_portal_candidate_session_notices',cid)==notices
+        print('PASS fake bilingual private candidate, session evidence survives edit and reopen',flush=True)
 
 
 

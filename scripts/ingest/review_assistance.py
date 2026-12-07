@@ -1,4 +1,5 @@
 """Advisory-only Pro calls. Claim before inference and never replay an uncertain response."""
+import json
 import re
 from uuid import uuid4
 from pathlib import Path
@@ -195,6 +196,13 @@ def review_saved(db,result,context,output,previous):
         if context.get('source')=='seoul_culture_portal':
             reference['festivalSchedule']=context['portalSchedule']
             reference['festivalFacts']=context.get('portalReviewedFacts',{})
+            if context.get('portalSessionNotices'):
+                from ingest.reclassification_ai import classification_input
+                generation=json.loads(classification_input(context))
+                source=generation['sourceText']
+                reference.update(festivalSchedule=generation['confirmedFestivalSchedule'],
+                                 festivalFacts=generation['confirmedFestivalFacts'],
+                                 omittedSessionTimes=generation['omittedSessionTimes'])
         rows=quality_rows(use,source,reference,content,previous)
         if db.invoke('assistance_finish',dict(p_kind='quality',p_id=result['candidateId'],p_version=claim['version'],p_run=run,p_result=rows)) is not True:
             raise ValueError('save_unconfirmed')

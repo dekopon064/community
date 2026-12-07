@@ -214,6 +214,7 @@ export default function ClassificationPanel({id,disabled,onBlocked,onActive,onSa
         <legend className="font-semibold">축제 사실 확인 마치기</legend>
         {item.portalQueueAllowed===false ? <p>수집원의 AI 처리·게시 권한을 확인해야 합니다. 기존에 저장한 분류와 입력값은 유지됩니다.</p>
         : <>
+          {facts.eventStart && facts.eventEnd && <p>개최 기간 · {facts.eventStart} ~ {facts.eventEnd}</p>}
           {wholeField ? null : baselineSchedule.overall ? <p>전체 행사 시간 · {overall}</p> : <details><summary>전체 행사 시간 추가(선택)</summary><label className="block">전체 행사 시간<input className={fieldClass} value={overall} maxLength={500} onChange={e=>{setOverall(e.target.value);}}/></label></details>}
           <details><summary className="cursor-pointer py-2 font-semibold">세부 일정 추가(선택)</summary>
             <label className="block">세부 회차 · 활동명과 시간을 한 줄씩 입력<textarea className={fieldClass} value={sessions} maxLength={2000} onChange={e=>{setSessions(e.target.value);}}/></label>

@@ -1,5 +1,5 @@
 import { ReviewFailure } from "./contracts";
-import type { ReviewStore, ReviewKind, ReviewItem, ReviewCommand, ListItem, ReviewListScope } from "./contracts";
+import type { ReviewStore, ReviewKind, ReviewItem, ReviewCommand, ListItem, ReviewListScope, FestivalSessionNotice } from "./contracts";
 import { databaseItem, databaseList } from "./database-dto";
 import { mySeoulCandidateNotices, unavailableMySeoulNotices } from "./myseoul-candidate-notices";
 
@@ -32,6 +32,17 @@ export class DatabaseReviewStore implements ReviewStore {
   }
   private async item(data: unknown, kind: ReviewKind, id: string): Promise<ReviewItem> {
     const item = databaseItem(data, kind, id);
+    if (item.kind === "candidates" && item.status === "pending" && item.source.name === "seoul_culture_portal") {
+      try {
+        const rows = await this.invoke("admin_portal_candidate_session_notices", {p_id:id});
+        if (!Array.isArray(rows) || !rows.every(n=>typeof n?.subject==="string" &&
+          ["시작 시각","종료 시각"].includes(n.endpoint) && Array.isArray(n.evidence) &&
+          n.evidence.every((e:FestivalSessionNotice['evidence'][number])=>typeof e?.source==="string" && typeof e.quote==="string" && typeof e.time==="string"))) throw new Error();
+        item.festivalSessionNotices=rows.map(({subject,endpoint,evidence}:FestivalSessionNotice)=>({
+          subject,endpoint,evidence:evidence.map(({source,quote,time})=>({source,quote,time}))
+        }));
+      } catch { item.festivalSessionNotices=null; }
+    }
     if (item.kind === "candidates" && item.source.name === "myseoul_program") {
       // Source-scoped, read-only generation snapshot. A missing notice RPC must
       // not prevent reading/saving a candidate or introduce a publication gate.

@@ -387,6 +387,15 @@ export default function ReviewWorkspace() {
           </details>}
           {item.kind==='candidates'&&item.status==='pending'&&content&&['seoul_reservation','myseoul_program'].includes(item.source.name)&&<CandidateQuality key={'quality-'+item.id+item.version} id={item.id} version={item.version} content={content} saved={item.content} change={setContent} locked={locked}/>}
           {item.kind === "candidates" && Object.hasOwn(workerSources, item.source.name) && confirmation !== "publish" && <SeoulCandidateCorrection key={item.id + item.version} id={item.id} content={content ?? item.content} savedContent={item.content} onChange={setContent} disabled={locked} />}
+          {item.kind === "candidates" && item.festivalSessionNotices===null && <p role="status">후보 생성 당시의 공연 시각 근거를 불러오지 못했습니다.</p>}
+          {item.kind === "candidates" && !!item.festivalSessionNotices?.length && <section className="my-5 border-y border-info-rule py-4" aria-label="공연 시각 검수">
+            <h3 className="font-semibold">공연 시각 검수 · {item.festivalSessionNotices.length}건</h3>
+            <p className="my-2">원문 시각이 달라 초안에서 생략했습니다. 생략을 유지하거나 공식 안내를 확인해 아래 한·일 본문을 편집하세요.</p>
+            {item.festivalSessionNotices.map(n=><div className="mt-4" key={n.subject+n.endpoint}><h4 className="font-semibold">{n.subject} · {n.endpoint}</h4>
+              <ul className="mt-2 grid gap-3 sm:grid-cols-2">{n.evidence.map((e,i)=><li key={i} className="border-l-2 border-info-rule pl-3">
+                <strong>{e.source} · {e.time}</strong><blockquote className="break-words">{e.quote}</blockquote>
+              </li>)}</ul></div>)}
+          </section>}
           {item.kind === "candidates" && item.contentNotices && <CandidateContentNotices notices={item.contentNotices} />}
           {item.kind === "candidates" && item.programInfo && (item.programInfo.inputChanged && item.source.name !== "myseoul_program" || !publicChange && !publishedMode && !item.programInfo.canPublish) && <div role="status" className="mb-6 leading-7 text-info-status">
             {item.programInfo.inputChanged && item.source.name !== "myseoul_program" ? <p>후보 생성 후 사실이 변경되었습니다. 변경된 세부 항목은 현재 자료로 특정할 수 없습니다. 수정 저장·반려는 가능하지만 게시는 차단됩니다. 사실과 후보의 재대조 기능은 아직 없습니다.</p> : <p>현재 접수 상태·판정 또는 수집원 권한으로 게시할 수 없습니다. 수정 저장·반려는 계속할 수 있습니다.</p>}

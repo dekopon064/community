@@ -44,6 +44,7 @@ export type FactsItem = BaseItem & {
   aiStatus: "blocked" | "queued" | "claimed" | "completed" | "failed" | "cancelled";
 };
 export type CandidateItem = BaseItem & {
+  festivalSessionNotices?: FestivalSessionNotice[] | null;
   filterInfo?: CandidateFilterInfo;
   kind: "candidates"; content: CandidateContent;
   status: "pending" | "published" | "rejected" | "superseded";
@@ -58,6 +59,10 @@ export type CandidateItem = BaseItem & {
   programInfo?: { inputFactsVersion: number; currentFactsVersion: number; inputChanged: boolean; canPublish: boolean; changeReviewed?: boolean; changedFields?: string[]; comparisonAvailable?: boolean; applicationPeriod: string; operatingPeriod: string };
 };
 export type ReviewItem = FactsItem | CandidateItem;
+export type FestivalSessionNotice = {
+  subject:string; endpoint:'시작 시각'|'종료 시각';
+  evidence:{source:string;quote:string;time:string}[];
+};
 export type ListItem = { id: string; title: string; sourceName: string; status: string; reasons: string[] };
 export type Preconditions = { revision: string; version: string };
 export type ReviewCommand =

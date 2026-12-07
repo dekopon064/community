@@ -76,20 +76,20 @@ if(preview){
       assert.deepEqual(await task.getByRole('button').allTextContents(),['진행 방식 입력','대표 분야 입력','개최 지역 입력']);
       const questions=panel.getByRole('region',{name:'서울문화포털 수집 검토'});
       assert.deepEqual(await questions.getByRole('heading',{level:4}).allTextContents(),[
-        '문화·체험 행사에 해당하나요?','운영 시간은 각각 어떤 활동과 요일에 적용되나요?'
+        '문화·체험 행사에 해당하나요?'
       ]);
       const basic=questions.getByText('공식 축제 목록의 기본 정보',{exact:true});
       const period=questions.getByText('2026-08-29 ~ 2026-11-30',{exact:true});
       assert.equal(await period.isVisible(),false);
-      await basic.click();assert.equal(await period.isVisible(),true);await basic.click();
+      await basic.click();assert.equal(await period.isVisible(),true);
+      assert.match(await basic.locator('..').innerText(),/일 14:00/);
+      await basic.click();
       const scope=questions.locator('section').filter({has:page.getByRole('heading',{name:'문화·체험 행사에 해당하나요?'})});
       await scope.getByRole('link',{name:'포스터 원문 보기'}).click();
       assert.match(await page.locator(':focus').innerText(),/야외전시/);
       await questions.getByText('포스터 대체문구 원문 보기',{exact:true}).click();
       assert.equal(await questions.getByRole('heading',{name:'어떤 활동에 예약이 필요한가요?'}).count(),0);
-      const hours=questions.locator('section').filter({has:page.getByRole('heading',{name:/운영 시간/})});
-      assert.match(await hours.innerText(),/일 14:00/);
-      assert.match(await hours.innerText(),/조각놀이터[^\n]+16:00/);
+      assert.equal(await questions.getByRole('heading',{name:/운영 시간/}).count(),0);
       await button('진행 방식 입력').click();
       assert.equal(await page.locator('#classification-delivery').evaluate(el=>el===document.activeElement),true);
       await page.locator('#classification-delivery').selectOption('offline');
@@ -98,9 +98,10 @@ if(preview){
       assert.ok(await page.locator('[data-filter-key="location"]').evaluate(el=>el.contains(document.activeElement)));
       const poster=questions.locator('details').filter({has:page.getByText('포스터 대체문구 원문 보기',{exact:true})});
       assert.equal(await poster.evaluate(el=>el.open),false);
-      await hours.getByRole('link',{name:'포스터 원문 보기'}).first().click();
+      await scope.getByRole('link',{name:'포스터 원문 보기'}).click();
       assert.equal(await poster.evaluate(el=>el.open),true);
       assert.equal(await poster.locator('li').count(),4);
+      assert.match(await poster.innerText(),/조각놀이터[^\n]+16:00/);
       assert.equal(await panel.getByText(fixture.collectionReview.issues[2].evidence[2],{exact:true}).count(),1);
       await poster.locator('summary').click();
       assert.equal(await page.locator('#classification-delivery').inputValue(),'offline');

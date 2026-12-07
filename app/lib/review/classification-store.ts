@@ -2,6 +2,7 @@ import { festivalFactCommand, classificationMissing, classificationCommand, clas
 import { ReviewFailure } from './contracts';
 import {festivalOutstanding,festivalFactFields,festivalConfirmable,initialFestivalSchedule} from './festivalFactFields';
 import {DatabaseReviewStore, type RpcClient} from './database-store';
+import {festivalSessionReview} from './festivalSessions';
 
 export class ClassificationStore {
   constructor(private client: RpcClient) {}
@@ -48,9 +49,12 @@ export class ClassificationStore {
     const finish=!festivalOutstanding(fields,c.values).length &&
       !classificationMissing(current.facts,current.filters).length && current.sourceReasons.every(r=>festivalConfirmable.has(r));
     if(afterClassification&&!finish)return current;
-    return this.invoke('admin_save_portal_fact_values',{p_id:id,p_revision:c.revision,p_version:c.version,
+    const notices=finish?festivalSessionReview(source.collectionReview,source.source.body)?.conflicts:undefined;
+    const args={p_id:id,p_revision:c.revision,p_version:c.version,
       p_classification_version:c.classificationVersion,p_values:c.values,p_overall:c.overall,p_sessions:c.sessions,
-      p_finish:finish,p_actor:actor},id);
+      p_finish:finish,p_actor:actor};
+    if(notices?.length)return this.invoke('admin_save_portal_session_review',{...args,p_notices:notices},id);
+    return this.invoke('admin_save_portal_fact_values',args,id);
   }
   apply(id:string,c:ReturnType<typeof classificationApplyCommand>,actor:string){return this.invoke('admin_review_apply_public_classification',{p_id:id,p_revision:c.revision,p_version:c.version,p_classification_version:c.classificationVersion,p_publication_version:c.publicationVersion,p_content:c.content,p_body_reviewed:c.bodyReviewed,p_note:c.note,p_actor:actor},id);}
 }

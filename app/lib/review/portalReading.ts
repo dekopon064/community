@@ -30,10 +30,16 @@ export function portalSource(review:PortalReview, body:string) {
 
 // Prefill only a single whole span and explicitly named session spans. Keep the
 // original poster accessible when punctuation, order or scope is ambiguous.
+export function wholeFestivalTime(value:string) {
+  const date=String.raw`(?:\d{4}\s*[.년/-]\s*)?\d{1,2}\s*[.월/-]\s*\d{1,2}[.일]?(?:\s*\([월화수목금토일]\))?\s*`;
+  const clock=String.raw`(?:[01]?\d|2[0-3]):[0-5]\d`;
+  return new RegExp('^(?:'+date+')?'+clock+'\\s*[~～–-]\\s*(?:'+date+')?'+clock+'$').test(value);
+}
 export function festivalHours(review:PortalReview, body:string) {
   const hours = [...new Set(review.festival?.fields.filter(f=>f.field==='hours').map(f=>f.value.trim()))];
   const span = /(?<!\d)(?:[01]?\d|2[0-3]):[0-5]\d\s*[~～–-]\s*(?:[01]?\d|2[0-3]):[0-5]\d(?!\d)/g;
-  const overall = hours.length===1 && hours[0].match(span)?.[0]===hours[0] ? hours[0] : '';
+  // Preserve the official field, including labels, weekdays or variable hours.
+  const overall = hours.length===1 && hours[0].length<=500 ? hours[0] : '';
   const sessions = new Set<string>();
   for (const poster of portalSource(review,body).posters) {
     let start = 0;
