@@ -79,7 +79,7 @@ def main():
     def confirm(d):
         return rpc('admin_save_portal_fact_values',sid,rev,d['version'],1,{'portal_information_conflict:hours':'본 공연 18:00~19:30'},'15:00~19:30',
                    '탱고 체험 15:30~17:30\n본 공연 18:00~19:30',True,ACTOR)
-    sql(next(MIGRATIONS.glob('20261207030000_*')).read_text(encoding='utf8'))
+    sql(next(MIGRATIONS.glob('20261207051243_*')).read_text(encoding='utf8'))
     blocked=detail()
     rejected(lambda:rpc('admin_save_portal_fact_values',sid,rev,blocked['version'],1,{},'','',False,ACTOR),'portal_permission_required')
     rejected(lambda:confirm(saved),'portal_permission_required')
