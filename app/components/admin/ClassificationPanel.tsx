@@ -43,12 +43,13 @@ function FestivalAnswer({field,value,disabled,onChange}:{field:ReturnType<typeof
   const custom=manual||Boolean(value&&!options.some(opt=>opt.value===value));
   return <fieldset disabled={disabled} className="mt-2 space-y-2">
     <legend className="font-semibold">{field.label}</legend>
+    {field.context.length>0&&<ul className="text-sm text-info-muted">{field.context.map(line=><li key={line}>{line}</li>)}</ul>}
     {options.map(option=><label key={option.value} className="flex min-h-11 items-center gap-2">
       <input type="radio" name={field.key} checked={!custom&&value===option.value} onChange={()=>{setManual(false);onChange(option.value);}}/>
-      <span>{option.value} <small>· {option.source}</small></span>
+      <span>{option.label??option.value} <small>· {option.source}</small></span>
     </label>)}
-    {custom ? <label className="block">직접 입력 · {field.label}<input className={fieldClass} autoFocus={manual} value={value} maxLength={500} onChange={e=>onChange(e.target.value)}/></label>
-    : <button type="button" className="min-h-11 underline" onClick={()=>{setManual(true);if(value)onChange('');}}>{options.length?'다른 값 입력':'확인한 값 입력'}</button>}
+    {!field.fixedOptions&&(custom ? <label className="block">직접 입력 · {field.label}<input className={fieldClass} autoFocus={manual} value={value} maxLength={500} onChange={e=>onChange(e.target.value)}/></label>
+    : <button type="button" className="min-h-11 underline" onClick={()=>{setManual(true);if(value)onChange('');}}>{options.length?'다른 값 입력':'확인한 값 입력'}</button>)}
     {(custom||value)&&<button type="button" className="ml-3 min-h-11 underline" onClick={()=>{setManual(false);onChange('');}}>미확인으로 남기기</button>}
   </fieldset>;
 }

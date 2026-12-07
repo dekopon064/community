@@ -15,7 +15,7 @@ function minutes(value:string) {
 
 // Reuse the same activity/date boundary for comparison and for selectable quotes.
 const sessionLabel = /([가-힣][가-힣 ]{0,28}(?:공연|체험|회차|수업|상영|해설|강연|워크숍))\s*((?:\d{2,4}[./년 -]\s*)?\d{1,2}[./월 -]\s*\d{1,2}[.일]?\s*(?:\([월화수목금토일]\))?)?\s*[:：]?$/;
-type EvidenceOption = {value:string;source:string};
+type EvidenceOption = {value:string;source:string;label?:string};
 
 function timeOptions(overall:string, evidence:string[], posters:string[], body:string):EvidenceOption[] {
   const groups=new Map<string,Map<string,EvidenceOption>>();
@@ -125,20 +125,32 @@ export function festivalFactFields(review:PortalReview,body:string,item:Classifi
   const hasOtherTimeEvidence=review.issues.some(i=>i.field==='hours'&&i.evidence.some(q=>!knownSources.some(text=>text.includes(q))));
   const scoped=hasOtherTimeEvidence?null:scopedFestivalHours(review,description,posters,year);
   const fields=portalQuestions(review,body,item.sourceReasons);
+  const {eventStart,eventEnd}=item.facts;
+  // An elapsed one-off session does not block a still-running daily activity.
+  const hasDailySchedule=scoped?.some(row=>row.day==='매일'&&row.corroborated);
+  const isPastSession=(day:string)=>Boolean(hasDailySchedule&&eventStart&&eventEnd&&
+    eventStart<=day&&day<todayKST&&todayKST<=eventEnd&&/^\d{4}-\d{2}-\d{2}$/.test(day));
   // Also compare the detail body when the collector compared only the poster.
   const scopedFields=(scoped??[]).flatMap(({name,day,quotes},index)=>{
-    if(quotes.length<2)return [];
+    if(quotes.length<2||isPastSession(day))return [];
     const endpoint=quotes.every(q=>q.start===quotes[0].start)?'종료 시각':quotes.every(q=>q.end===quotes[0].end)?'시작 시각':'운영 시간';
     const label=[name,day,endpoint+' 확인'].filter(Boolean).join(' ');
     const issue={code:'portal_information_conflict',field:'hours',evidence:quotes.map(q=>q.quote)};
     const key='portal_information_conflict:hours_'+String.fromCharCode(97+Math.floor(index/26),97+index%26);
-    const options:EvidenceOption[]=quotes.map(q=>({source:q.source,value:q.value}));
+    const fixedOptions=day==='매일'&&endpoint==='종료 시각';
+    const options:EvidenceOption[]=quotes.map(q=>({source:q.source,value:q.value,label:fixedOptions?q.end:undefined}));
+    if(fixedOptions)options.push({source:'시작 시각만 안내',label:'종료 시각 생략',value:name+' '+day+' '+quotes[0].start+'부터 (종료 시각 생략)'});
     if(/^\d{4}-\d{2}-\d{2}$/.test(day)&&day<todayKST)
       options.push({source:'지난 회차',value:name+' '+day+' 세부 시각 생략'});
-    return [{key,issue,title:label,label,wholeHours:false,citations:quotes.map(q=>({source:q.source,quote:q.quote,poster:q.poster})),options}];
+    const context=fixedOptions?[
+      eventStart&&eventEnd?'축제 기간 '+eventStart+' ~ '+eventEnd:'',
+      name+' · 매일 '+quotes[0].start+' 시작',
+      ...(scoped??[]).filter(a=>isPastSession(a.day)).map(a=>a.name+' · '+a.day+' 하루 진행 (종료)'),
+    ].filter(Boolean):[];
+    return [{key,issue,title:label,label,wholeHours:false,fixedOptions,context,citations:quotes.map(q=>({source:q.source,quote:q.quote,poster:q.poster})),options}];
   });
   const narrative=[...description,...posters];
-  const hasActivity=scoped?.some(row=>narrative.some(text=>text.split(/[.!?。\n]/).some(line=>
+  const hasActivity=scoped?.some(row=>row.corroborated&&row.day&&narrative.every(text=>!/행사\s*취소|개최\s*취소/.test(text)))||scoped?.some(row=>narrative.some(text=>text.split(/[.!?。\n]/).some(line=>
     line.includes(row.name)&&!/취소|미정|없습니다|않습니다/.test(line)))) || narrative.some(text=>
     text.split(/[.!?。\n]/).some(line=>activity.test(line)&&/열립|열리|운영|진행|선보|관람|참여/.test(line)&&!/취소|미정|없습니다|않습니다/.test(line)));
   const bookingQuotes=[...description.map(quote=>({source:'상세 본문',quote})),...posters.map((quote,poster)=>({source:'포스터 대체문구',quote,poster}))];
@@ -202,13 +214,14 @@ export function festivalFactFields(review:PortalReview,body:string,item:Classifi
       else options=fieldOptions(row.issue.field,row.issue.evidence,review,posters,main);
     }
     const title=options.length>1 && row.issue.field==='hours'&&!wholeHours?'같은 회차의 시간이 다릅니다. 공식 안내에서 확인한 시간을 선택하세요.':row.title;
-    return {...row,title,options:options.length>1?options:[],wholeHours,label:wholeHours?'확정한 전체 행사 시간':questionsByField[row.issue.field]??row.title};
+    return {...row,title,options:options.length>1?options:[],wholeHours,fixedOptions:false,context:[],label:wholeHours?'확정한 전체 행사 시간':questionsByField[row.issue.field]??row.title};
   });
   return [...ordinary,...scopedFields];
 }
 
 export function festivalOutstanding(fields:ReturnType<typeof festivalFactFields>,values:Record<string,string>){
-  return fields.filter(f=>!values[f.key]?.trim() || /^(?:모름|미확인|확인 필요|알 수 없음)$/.test(values[f.key].trim()));
+  return fields.filter(f=>!values[f.key]?.trim() || /^(?:모름|미확인|확인 필요|알 수 없음)$/.test(values[f.key].trim())||
+    (f.fixedOptions&&!f.options.some(o=>o.value===values[f.key])));
 }
 
 export function sameFestivalValues(left:Record<string,string>,right:Record<string,string>){

@@ -243,26 +243,47 @@ def main():
     (folder/'dance-festival-fixture.json').write_text(json.dumps(fixture,ensure_ascii=False),encoding='utf8')
     print('PASS dance festival: partial review 1/queue 0 -> review 0/queue 1 with empty sessions, duplicate final rejected',flush=True)
 
-    title='[강서구] 2026 마곡위시빌리지'
-    basic='점등식: 2026.11.27 18:30~19:00 / 경관조명: 매일 17:00~22:00'
-    body='점등식과 경관조명을 운영합니다.\n경관조명: 매일 17:00~23:00'
-    page=html(hours=basic,body=body,alt='점등식: 2026.11.27 18:30~19:00').replace('합성 문화 행사 160138',title)
-    page=page.replace('2026-11-14 ~ 2026-11-15','2026-11-27 ~ 2026-12-28')
-    event=parse_detail(page,URL.replace('160138','160011'))
-    review=assess(event)
-    sid=rpc('observe_culture_portal_event',run,event,review)['sourceItemId']
-    initial=detail()
-    facts.update(eventStart='2026-11-27',eventEnd='2026-12-28')
-    filters['schedule']['value']['occurrences']=[{'start':{'value':facts['eventStart'],'precision':'day'},'end':{'value':facts['eventEnd'],'precision':'day'}}]
-    before=rpc('admin_review_reclassify',sid,initial['revision'],initial['version'],0,facts,filters,'기존 입력',ACTOR)
-    answer={'portal_information_conflict:hours_ab':'경관조명 매일 17:00~23:00'}
-    def save_magok():
-        return rpc('admin_save_portal_fact_values',sid,before['revision'],before['version'],1,answer,'','',True,ACTOR)
-    ready=save_magok()
-    assert ready['ready'] and ready['portalProgress']==dict(values=answer,overall='',sessions='')
-    rejected(save_magok,'classification_conflict')
-    assert sum(j['sourceItemId']==sid for j in rpc('admin_review_ai_queue',0,25,'{}')['items'])==1
-    print('PASS Magok: scoped correction without an overall clock, duplicate rejected, one queued job',flush=True)
+    from ingest.reclassification_ai import classification_input, protected_sections
+    sample = json.loads((ROOT/'scripts/fixtures/culture_portal/magok-review.json').read_text(encoding='utf8'))
+    for key, hours in [('160011','17:00~22:00'),('990011','17:00~23:00'),('990012','17:00부터 (종료 시각 생략)')]:
+        page=html(key=key, category=sample['category'], hours=sample['basic'], body=sample['detail'], alt=sample['alt'])
+        page=page.replace('합성 문화 행사 '+key,sample['title']).replace('2026-11-14 ~ 2026-11-15','2026-11-27 ~ 2026-12-28')
+        event=parse_detail(page,URL.replace('160138',key))
+        review=assess(event)
+        sid=rpc('observe_culture_portal_event',run,event,review)['sourceItemId']
+        initial=detail()
+        facts.update(eventStart='2026-11-27',eventEnd='2026-12-28')
+        filters['schedule']['value']['occurrences']=[{'start':{'value':facts['eventStart'],'precision':'day'},'end':{'value':facts['eventEnd'],'precision':'day'}}]
+        before=rpc('admin_review_reclassify',sid,initial['revision'],initial['version'],0,facts,filters,'기존 입력',ACTOR)
+        native=rpc('admin_review_detail','facts',sid)
+        answer={'portal_information_conflict:hours_ab':'경관조성 매일 '+hours}
+        def save_magok():
+            return rpc('admin_save_portal_fact_values',sid,before['revision'],before['version'],1,answer,'','',True,ACTOR)
+        def concurrent_save(_):
+            try: return save_magok()
+            except RuntimeError as error:
+                assert 'classification_conflict' in str(error)
+                return None
+        with ThreadPoolExecutor(max_workers=2) as pool:
+            ready,=[r for r in pool.map(concurrent_save,range(2)) if r]
+        assert ready==detail() and ready['ready'] and ready['facts']==before['facts'] and ready['filters']==before['filters']
+        assert ready['portalProgress']==dict(values=answer,overall='',sessions='')
+        rejected(save_magok,'classification_conflict')
+        row,=[j for j in rpc('admin_review_ai_queue',0,25,'{}')['items'] if j['sourceItemId']==sid]
+        assert sid not in [r['id'] for r in rpc('admin_review_list','facts',0,25)]
+        if key=='160011':
+            snapshot=dict(native=native,before=before,ready=ready,queued=row,queueReview=rpc('admin_ai_queue_review_detail',row['jobId']))
+            (folder/'magok-festival-fixture.json').write_text(json.dumps(snapshot,ensure_ascii=False),encoding='utf8')
+        # Read the worker payload inside a rolled-back local claim. No model runs.
+        args=','.join(map(literal,[row['jobId'],sid,before['revision'],1,'fixture',300]))
+        context=json.loads(sql('begin;select public.claim_queued_classification_no_retry('+args+');rollback;'))
+        payload=json.loads(classification_input(context))
+        assert payload['confirmedFestivalFacts']==answer and payload['confirmedFestivalSchedule']=={'overall':'','sessions':''}
+        translation_schedule=protected_sections(context)['[일정 안내]']
+        assert '경관조성 매일 '+hours.removesuffix(' (종료 시각 생략)') in translation_schedule
+        for clock in ['22:00','23:00','18:00','18:30']:
+            assert (clock in translation_schedule)==(clock in hours),translation_schedule
+        print('PASS Magok '+hours+': concurrent save + stale retry, one queued job, worker confirmed facts and translation schedule',flush=True)
 
 
 
