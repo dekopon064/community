@@ -1,8 +1,13 @@
 {
   "transport": {
-    "timeout": "시간 초과", "connection": "연결 오류", "connection_reset": "연결 끊김",
-    "connection_refused": "연결 거부", "dns": "주소 조회 실패", "tls": "보안 연결 실패",
-    "proxy": "프록시 연결 오류", "protocol": "통신 규약 오류"
+    "timeout": "시간 초과",
+    "connection": "연결 오류",
+    "connection_reset": "연결 끊김",
+    "connection_refused": "연결 거부",
+    "dns": "주소 조회 실패",
+    "tls": "보안 연결 실패",
+    "proxy": "프록시 연결 오류",
+    "protocol": "통신 규약 오류"
   },
   "response": {
     "plan_timeout": "응답 대기 시간 초과",
@@ -75,7 +80,32 @@
     "period_date_time": "기간 날짜·시각",
     "fee_role": "요금 항목",
     "weekly_schedule_cell": "요일별 시간표 셀",
-    "unknown": "상세 검사 미기록"
+    "translated_sections": "번역 본문 구역",
+    "table_shape": "표 구조",
+    "table_count": "표 개수",
+    "translation_language": "번역 언어",
+    "date_year": "날짜의 연도",
+    "emphasis": "강조 구절",
+    "emphasized_fact_label": "강조된 사실 항목",
+    "list_item_count": "목록 항목 수",
+    "list_item_shape": "목록 항목 구조",
+    "opaque_numeric_identifier": "식별 번호",
+    "participation_constraint": "참가 조건",
+    "session_language": "회차 진행 언어",
+    "table_role_label": "표 항목명",
+    "timestamp": "날짜·시각 표기",
+    "timezone": "시간대",
+    "weekday_cell": "요일별 시간표 셀",
+    "weekday_label": "요일 표시",
+    "navigation_literal": "신청 화면의 검색·메뉴 문구",
+    "fee_amount": "요금 금액",
+    "per_session": "회차별 수량",
+    "per_person": "1인당 수량",
+    "quantity": "수량",
+    "first_come_quantity": "선착순 인원",
+    "duration_minutes": "소요 시간",
+    "session_allocation": "회차별 배정",
+    "unknown": "당시 세부 사유 미기록"
   },
   "reason": {
     "mismatch": "값 불일치",
@@ -98,6 +128,15 @@
     "invalid_body": "본문 형식 오류",
     "empty_or_too_long": "길이 오류",
     "unsupported_markup": "지원하지 않는 서식",
+    "missing_added_or_reordered": "구역 누락·추가·순서 변경",
+    "unexpected_preamble": "예상하지 않은 서두",
+    "untranslated_hangul": "일본어 문장에 한국어가 남아 있음",
+    "ambiguous": "연도를 특정할 수 없음",
+    "invalid": "표기 오류",
+    "unsupported_offset": "확인할 수 없는 시간대",
+    "split_numeric_unit": "숫자와 단위의 잘못된 분리",
+    "missing_header_or_separator": "표 머리글 또는 구분선 누락",
+    "unconfirmed_session_time": "미확정 회차 시각이 포함됨",
     "unknown": "세부 판정 미기록"
   }
 }

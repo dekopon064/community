@@ -27,9 +27,10 @@ def outcome(value):
     stopped=bool(value.get('batch_stopped')) or value.get('status') in {'partial','truncated','incomplete'}
     complete=value.get('status') in {'complete','completed','skipped'} or ('completed' in value and not unknown and not stopped and not value.get('failed'))
     partial=bool(value.get('held')) or bool(value.get('failed')) and bool(value.get('completed'))
-    state='unknown' if unknown else 'stopped' if stopped else 'partial' if partial else 'completed' if complete else 'failed'
     reason=value.get('stop_reason')
-    code='state_unknown' if unknown else reason if stopped and reason in {'common_failure','retry_registered','provider_not_reusable'} else 'batch_stopped' if stopped else 'completed' if complete else 'worker_failed'
+    uncertain_quality=reason in {'quality_storage_unknown','quality_response_unknown'}
+    state='unknown' if unknown or uncertain_quality else 'stopped' if stopped else 'partial' if partial else 'completed' if complete else 'failed'
+    code=reason if uncertain_quality else 'state_unknown' if unknown else reason if stopped and reason in {'common_failure','retry_registered','provider_not_reusable','quality_storage_unknown','quality_provider_stop','quality_response_unknown','quality_item'} else 'batch_stopped' if stopped else 'completed' if complete else 'worker_failed'
     return dict(state=state,code=code,counts=counts)
 
 
@@ -47,6 +48,10 @@ class ExistingWorkers:
     def fact_advice(self, request_id):
         from ingest.review_assistance import run_facts
         return run_facts(request_id,self._program_db(),self._plan_provider,self.progress)
+
+    def quality_retry(self, request_id):
+        from ingest.review_assistance import retry_quality
+        return retry_quality(self._program_db(), self._plan_provider, request_id)
 
     def suitability(self, request_id):
         from ingest.suitability import classify_run
@@ -174,6 +179,9 @@ class ExistingWorkers:
             rows.append(dict(source=source,**outcome(row)))
         report_result = dict(**outcome(result),sourceResults=rows)
         failures = batch_failures(result['items'], result['batch_stopped'])
+        job_ids = [row.get('jobId') for row in targets]
+        if all(job_ids):
+            report_result['jobIds'] = job_ids
         if failures:
             for failure in failures:
                 if failure.get('response') or result['items'][failure['sequence']-1]['stateUnknown']:

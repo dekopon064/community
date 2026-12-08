@@ -205,19 +205,48 @@ def midnight_closing(prefix: str) -> bool:
                 and re.search(r'(?:[01]?\d|2[0-3])(?::[0-5]\d|\s*[시時](?:\s*[0-5]?\d\s*[분分])?)\s*[~～〜–—-]\s*$', line))
 
 
+_DAYS = "월화수목금토일"
+_JA_DAYS = "月火水木金土日"
+_DAY_WORD = r"(?:[월화수목금토일](?:요일)?|[月火水木金土日](?:曜日|曜)?)"
+_DAY_LIST = _DAY_WORD + r"(?:\s*[,·・、]\s*" + _DAY_WORD + r")*"
+
+
+def _late_clocks(text):
+    """Compare closing times on their calendar weekday, retaining the rollover."""
+    # Restrict short weekday characters to a schedule label. In particular 日
+    # after a digit is part of a date, not a Sunday label.
+    pattern = re.compile(r"(?<![\w])(?P<days>" + _DAY_LIST + r")\s*(?:에는|은|は|の)?\s*[:：]?\s*"
+                         r"(?P<start>(?:[012]?\d:[0-5]\d\s*)?[~〜～–—-]\s*)?"
+                         r"(?P<next>다음\s*날|익일|翌日?)?\s*(?:오전|午前)?\s*(?P<h>24|00|0)"
+                         r"(?::(?P<m>\d{2})(?![:\d])|\s*[시時]\s*(?P<word_min>\d{1,2})\s*[분分])")
+    def replace(m):
+        group = [(_DAYS if c in _DAYS else _JA_DAYS).index(c)
+                 for c in re.findall(r"[월화수목금토일月火水木金土日]", re.sub(r"요일|曜日|曜", "", m['days']))]
+        minute = int(m['m'] or m['word_min'])
+        if minute > 59:
+            raise ValidationError('clock', 'out_of_range', actual=(int(m['h']), minute))
+        rollover = int(m['h']) == 24 or bool(m['next'])
+        start = m['start'] or ''
+        # A range opening in the day and ending at 00:mm crosses midnight.
+        if not rollover and (opening := re.match(r"(\d+):(\d+)", start)):
+            rollover = (int(opening[1]), int(opening[2])) > (0, minute)
+        return start + ' ' + ' '.join('⟦' + str((d + int(rollover)) % 7) + '⟧00:' + f'{minute:02}' for d in group)
+    return pattern.sub(replace, text)
+
+
 def _dates_and_times(text: str, *, known_years: frozenset = frozenset(), facility_range: bool = False) -> list[tuple]:
-    text = _local_schedule_text(text)
+    text = _late_clocks(_local_schedule_text(text))
     # A shared clock unit applies to both endpoints (14~16시), never a duration.
     text = re.sub(r'(?<![\d.:/])(?P<mer>오전|오후|午前|午後)?\s*(?P<a>\d{1,2})\s*(?P<sep>[~～〜–—-])\s*(?P<b>\d{1,2})\s*(?P<unit>[시時])(?!간|間)',
                   lambda m: f'{m["mer"] or ""}{m["a"]}{m["unit"]}{m["sep"]}{m["mer"] or ""}{m["b"]}{m["unit"]}', text)
     text = text.translate(str.maketrans({"年": "년", "月": "월", "日": "일", "時": "시", "分": "분"}))
     pattern = (r"(?P<iso>\d{4}-\d{2}-\d{2})|"
-               r"(?<![\w./-])(?P<dot_year>\d{4})\s*\.\s*(?P<dot_month>\d{1,2})\s*\.\s*"
+               r"(?<![\w./-])(?P<dot_year>\d{4})\s*[./]\s*(?P<dot_month>\d{1,2})\s*[./]\s*"
                r"(?P<dot_day>\d{1,2})(?![\d]|\.\d)|"
                r"(?<![\w./-])(?P<short_year>['’]\d{2})\s*\.\s*(?P<short_month>\d{1,2})\s*\.\s*(?P<short_day>\d{1,2})(?!\d|\.\d)|"
                r"(?<![\w.-])(?P<brief_month>\d{1,2})\s*\.\s*(?P<brief_day>\d{1,2})\.?(?=\s*[（(]\s*[월화수목금토일月火水木金土日])|"
                r"(?:(?P<year>\d{4})\s*년\s*)?(?P<month>\d{1,2})\s*월\s*(?P<day>\d{1,2})\s*일|"
-               r"(?P<colon_hour>\d{1,2}):(?P<colon_minute>\d{2})(?::(?P<colon_second>\d{2}))?|"
+               r"(?:⟦(?P<end_day>[0-6])⟧)?(?P<colon_hour>\d{1,2}):(?P<colon_minute>\d{2})(?::(?P<colon_second>\d{2}))?|"
                r"(?P<meridiem>오전|오후|午前|午後)?\s*(?P<hour>\d{1,2})\s*시(?!간|間)(?:\s*(?P<minute>\d{1,2})\s*분)?(?:\s*(?P<second>\d{1,2})\s*[초秒])?")
     values = []
     year = next(iter(known_years)) if len(known_years) == 1 else None
@@ -253,7 +282,10 @@ def _dates_and_times(text: str, *, known_years: frozenset = frozenset(), facilit
                 midnight_closing(text[:match.start()]) or facility_range and bool(values) and values[-1][0] == 'time')
             if (hour > 23 and not midnight) or minute > 59 or second > 59:
                 raise ValidationError('clock', 'out_of_range', actual=(hour, minute, second))
-            values.append(("time", hour, minute, second) if second else ("time", hour, minute))
+            if match['end_day'] is not None:
+                values.append(('time', hour, minute, second, int(match['end_day'])))
+            else:
+                values.append(("time", hour, minute, second) if second else ("time", hour, minute))
         if values and values[-1][0] == 'date':
             _, date_year, month, day = values[-1]
             try:
@@ -312,6 +344,14 @@ def _validate_links(korean: str, japanese: str) -> None:
 def _validate_field(korean: str, japanese: str, *, known_years: frozenset = frozenset(), report=None, field=None) -> None:
     korean, japanese = comparison_text(korean), comparison_text(japanese)
     ko, ja = _normal(korean), _normal(japanese)
+    # Paragraphs and list cells use the same day-boundary protection. Only
+    # compare scoped closing clocks; ordinary schedules keep their own rules.
+    def closings(value):
+        return re.findall(r'⟦([0-6])⟧00:([0-5]\d)', _late_clocks(value))
+    source_ends, target_ends = closings(ko), closings(ja)
+    if source_ends != target_ends:
+        with _advisory(report, field=field):
+            raise ValidationError('dated_schedule_clock', 'mismatch')
     with _advisory(report, field=field):
         _require_present('fee_amount', _amounts(ko, japanese=False), _amounts(ja, japanese=True))
     with _advisory(report, field=field):
@@ -435,7 +475,19 @@ def _validate_cell(korean: str, japanese: str, *, known_years: frozenset = froze
         expected_value = expected[mismatch] if mismatch < len(expected) else None
         actual_value = actual[mismatch] if mismatch < len(actual) else None
         reason = 'added' if expected_value is None else 'missing' if actual_value is None else 'mismatch'
-        raise ValidationError('cell_date_time', reason, expected=expected_value, actual=actual_value)
+        error = ValidationError('cell_date_time', reason, expected=expected_value, actual=actual_value)
+        for key, cell, value in (('koDate', raw_ko, expected_value), ('jaDate', raw_ja, actual_value)):
+            if value and value[0] == 'date':
+                for token in re.findall(r'(?<!\d)\d{4}\s*(?:[./-]|[년年])\s*\d{1,2}\s*(?:[./-]|[월月])\s*\d{1,2}(?:[일日])?(?!\d)', cell):
+                    if len(token)<=32 and _dates_and_times(token)==[value]:
+                        error.diagnostic[key]=token
+                        break
+        for key, cell in (('koLabel', raw_ko), ('jaLabel', raw_ja)):
+            # Carry only public schedule labels, never arbitrary response text.
+            label = re.search(r'공연|프로그램|일시|장소|일정|전시|개막|폐막|公演|プログラム|日時|会場|日程|展示|開幕|閉幕', cell)
+            if label:
+                error.diagnostic[key] = label[0]
+        raise error
     for rule, check in (('fee_amount', _amounts), ('quantity', _quantities),
                         ('per_session', _per_session), ('per_person', _per_person)):
         expected = check(_normal(ko), japanese=False)

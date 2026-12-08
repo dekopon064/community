@@ -32,10 +32,10 @@ def identity(value):
 def command(value):
     if (not isinstance(value, dict) or set(value) != {'source','kind','limit'}
         or not isinstance(value['source'],str) or value['source'] not in {*SOURCES,'all'}
-        or not isinstance(value['kind'],str) or value['kind'] not in {'collect','ai','suitability','fact_advice'}
-        or value['kind'] in ('suitability','fact_advice') and (value['source']!='all' or value['limit']!='all')
+        or not isinstance(value['kind'],str) or value['kind'] not in {'collect','ai','suitability','fact_advice','quality_retry'}
+        or value['kind'] in ('suitability','fact_advice','quality_retry') and (value['source']!='all' or value['limit']!='all')
         or value['kind']=='ai' and value['source']!='all'
-        or not (value['kind'] in {'ai','suitability','fact_advice'} and value['limit']=='all') and
+        or not (value['kind'] in {'ai','suitability','fact_advice','quality_retry'} and value['limit']=='all') and
             (type(value['limit']) is not int or not 1<=value['limit']<=(1 if value['kind']=='collect' else 25))):
         raise ControlError('invalid_command',422)
     return dict(value)
@@ -128,7 +128,7 @@ class PcWorkerControl:
 
     @staticmethod
     def public(run):
-        return None if run is None else {k:run[k] for k in ('requestId','command','state','code','counts','sourceResults','failures') if k in run}
+        return None if run is None else {k:run[k] for k in ('requestId','command','state','code','counts','sourceResults','failures','jobIds') if k in run}
 
     def submit(self,token,ticket):
         actor=self.actor(token);value=self.verify(ticket,'run')
@@ -159,19 +159,26 @@ class PcWorkerControl:
 
     def _execute(self,run):
         try:
-            if run['command']['kind']=='fact_advice':
+            if run['command']['kind']=='quality_retry':
+                result=self.execute.quality_retry(run['requestId'])
+            elif run['command']['kind']=='fact_advice':
                 result=self.execute.fact_advice(run['requestId'])
             elif run['command']['kind']=='suitability':
                 result=self.execute.suitability(run['requestId'])
             else:
                 result=self.execute(dict(run['command']))
-            if (not isinstance(result,dict) or set(result) not in ({'state','code','counts'},{'state','code','counts','sourceResults'},
+            if (not isinstance(result,dict) or set(result)-{'jobIds'} not in ({'state','code','counts'},{'state','code','counts','sourceResults'},
                     {'state','code','counts','sourceResults','failures'})
                 or result['state'] not in {'completed','partial','failed','stopped','unknown','auth_required'}
-                or result['code'] not in {'','completed','worker_failed','state_unknown','reauth_required','auth_unavailable','batch_stopped','contract_unavailable','common_failure','retry_registered','provider_not_reusable','queue_snapshot_changed','queue_snapshot_invalid','queue_snapshot_limit','policy_unavailable','suitability_unconfirmed'}
+                or result['code'] not in {'','completed','worker_failed','state_unknown','reauth_required','auth_unavailable','batch_stopped','contract_unavailable','common_failure','quality_storage_unknown','quality_provider_stop','quality_response_unknown','quality_item','retry_registered','provider_not_reusable','queue_snapshot_changed','queue_snapshot_invalid','queue_snapshot_limit','policy_unavailable','suitability_unconfirmed'}
                 or not isinstance(result['counts'],dict) or len(result['counts'])>30
                 or any(not re.fullmatch('[a-z_]{1,40}',k) or type(v) is not int or v<0 for k,v in result['counts'].items())):
                 raise ValueError()
+            if 'jobIds' in result:
+                ids = result['jobIds']
+                if (run['command']['kind']!='ai' or not isinstance(ids,list) or len(ids)>5000
+                        or len(set(ids))!=len(ids) or any(str(UUID(i))!=i for i in ids)):
+                    raise ValueError('invalid_job_ids')
             sources=result.get('sourceResults',[])
             if not isinstance(sources,list) or len(sources)>len(SOURCES):raise ValueError()
             seen=set()
@@ -179,7 +186,7 @@ class PcWorkerControl:
                 if (not isinstance(source,dict) or set(source)!={'source','state','code','counts'}
                     or source['source'] not in SOURCES or source['source'] in seen
                     or source['state'] not in {'completed','partial','failed','stopped','unknown','auth_required'}
-                    or source['code'] not in {'','completed','worker_failed','state_unknown','reauth_required','auth_unavailable','batch_stopped','contract_unavailable','common_failure','retry_registered','provider_not_reusable'}
+                    or source['code'] not in {'','completed','worker_failed','state_unknown','reauth_required','auth_unavailable','batch_stopped','contract_unavailable','common_failure','quality_storage_unknown','quality_provider_stop','quality_response_unknown','quality_item','retry_registered','provider_not_reusable'}
                     or not isinstance(source['counts'],dict) or len(source['counts'])>30
                     or any(not re.fullmatch('[a-z_]{1,40}',k) or type(v) is not int or v<0 for k,v in source['counts'].items())):
                     raise ValueError()

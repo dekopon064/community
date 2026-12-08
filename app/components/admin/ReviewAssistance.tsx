@@ -54,7 +54,7 @@ export function AdviceBatch({locked,start,status}:{locked:boolean;start:(id:stri
     <p role="status">{message||status}</p>
   </section>;
 }
-type Result<T>={started:boolean;result:T[]|null;category?:string;version?:string};
+type Result<T>={qualityFailure?:string|null;retryAllowed?:boolean;started:boolean;result:T[]|null;category?:string;version?:string};
 export function useAdvice<T>(kind:string,id:string,version:string){
   const [loaded,set]=useState<{url:string;data:Result<T>|null}|null>(null),[error,fail]=useState(false),[refresh,bump]=useState(0);
   const url='?'+new URLSearchParams({kind,id,version});
@@ -110,13 +110,33 @@ export function qualityPatch(saved:CandidateContent,current:CandidateContent,f:F
   }
   return next;
 }
-export function CandidateQuality({id,version,saved,content,change,locked}:{id:string;version:string;saved:CandidateContent;content:CandidateContent;change:(c:CandidateContent)=>void;locked:boolean}){
+export function CandidateQuality({id,version,saved,content,change,locked,retry}:{retry?:(run:string)=>void;id:string;version:string;saved:CandidateContent;content:CandidateContent;change:(c:CandidateContent)=>void;locked:boolean}){
   const {response,loaded,error,reload}=useAdvice<Finding>('quality',id,version);
   const [kept,keep]=useState<number[]>([]);
+  const retrying=useRef(false);
+  const [retryNotice,notify]=useState('');
+  async function retryReview(){
+    if(!retry||locked||retrying.current||!response?.retryAllowed)return;
+    retrying.current=true;
+    try{
+      const run=crypto.randomUUID();
+      const receipt=await request('',{method:'POST',headers:{'Content-Type':'application/json'},
+        body:JSON.stringify({kind:'quality_retry',id,version,run})});
+      if(receipt.run!==run)throw Error();
+      retry(run);
+      notify('품질 검수 요청 · 최신 기록에서 결과를 확인하세요.');
+    }catch{notify('후보 버전과 최신 검수 상태를 확인해 주세요.');}
+    finally{retrying.current=false;reload();}
+  }
   return <section aria-label="후보 품질 검수" className="my-5 space-y-3 border-y py-4">
     <h3 className="font-semibold">후보 품질 검수</h3>
     {!response?.result?<><p role="status">{error?'품질 검수 기록 조회 실패':!loaded?'품질 검수 기록 조회 중':'후보 생성 완료 · 현재 버전 품질 검수 미완료'}</p>
-      <button type="button" className={secondaryButton} onClick={reload}>검수 결과 다시 확인</button></>:<>
+      {response?.qualityFailure&&<p>{response.qualityFailure==='unanchored_quality_review'?'검수 제안과 원문 인용이 일치하지 않습니다.':response.qualityFailure==='invalid_review'?'검수 응답 형식을 확인해 주세요.':response.qualityFailure==='provider_stop'?'PC 실행기의 인증과 사용량 한도를 확인하세요.':'검수에 필요한 원문 근거를 확인해 주세요.'}</p>}
+      {response?.started&&!response.qualityFailure&&<p>검수 시작 기록이 있고 완료 결과가 없습니다. 최신 기록을 확인하세요.</p>}
+      {response?.retryAllowed&&!retry&&<p>관리자 화면 상단에서 PC 실행기 연결과 진행 중인 작업을 확인하세요.</p>}
+      {response?.retryAllowed&&<button type="button" className={secondaryButton} disabled={locked||!retry||JSON.stringify(content)!==JSON.stringify(saved)} onClick={retryReview}>품질 검수만 다시 실행</button>}
+      <button type="button" className={secondaryButton} onClick={reload}>검수 결과 다시 확인</button>
+      {retryNotice&&<p role="status">{retryNotice}</p>}</>:<>
       {!response.result.length&&<p>이 버전에서 추가로 제안된 문구가 없습니다.</p>}
       {(['fact','style'] as const).map(kind=>{
         const rows=response.result!.map((f,i)=>({f,i})).filter(x=>x.f.kind===kind);

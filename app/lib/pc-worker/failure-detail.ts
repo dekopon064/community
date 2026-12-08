@@ -3,7 +3,7 @@ import labels from './failure-labels.json' with {type:'json'};
 type Value = null | boolean | number | string | Value[];
 export type FailureDetail = {
   stage:keyof typeof labels.stage; code:string; rule:keyof typeof labels.rule; reason:keyof typeof labels.reason;
-  location?:Record<string,string|number>; expected?:Value; actual?:Value;
+  koDate?:string;jaDate?:string;koLabel?:string;jaLabel?:string;location?:Record<string,string|number>; expected?:Value; actual?:Value;
 };
 const atoms = new Set('date time people families age count minimum maximum under over approximately'.split(' '));
 const codes = new Set('unknown ai_schema_error ai_or_enqueue_failed ai_refusal ai_unexpected_thinking ai_timeout ai_network ai_call_budget ai_sampling_forbidden ai_cost_bound_breach ai_blocked_cost_cap ai_http_400 ai_http_401 ai_http_403 ai_http_404 ai_http_429 ai_http_4xx ai_http_5xx'.split(' '));
@@ -18,8 +18,16 @@ export function failureDetail(raw:unknown):FailureDetail {
   const d=raw as FailureDetail;
   if(!d || typeof d!=='object' || !Object.hasOwn(labels.stage,d.stage) || !codes.has(d.code)
     || !Object.hasOwn(labels.rule,d.rule) || !Object.hasOwn(labels.reason,d.reason)
-    || Object.keys(d).some(k=>!['stage','code','rule','reason','location','expected','actual'].includes(k))
+    || Object.keys(d).some(k=>!['stage','code','rule','reason','location','expected','actual','koDate','jaDate','koLabel','jaLabel'].includes(k))
     || 'expected' in d && !validValue(d.expected) || 'actual' in d && !validValue(d.actual)) throw Error('invalid_failure_detail');
+  for(const label of [d.koLabel,d.jaLabel]){
+    if(label!==undefined&&(d.rule!=='cell_date_time'||!['공연','프로그램','일시','장소','일정','전시','개막','폐막','公演','プログラム','日時','会場','日程','展示','開幕','閉幕'].includes(label)))throw Error('invalid_cell_label');
+  }
+  for(const key of ['koDate','jaDate'] as const){
+    const token=d[key];
+    if(token!==undefined&&(d.rule!=='cell_date_time'||typeof token!=='string'||token.length>32||
+      !/^[0-9]{4} *(?:[./-]|[년年]) *[0-9]{1,2} *(?:[./-]|[월月]) *[0-9]{1,2}[일日]?$/.test(token)))throw Error('invalid_date_excerpt');
+  }
   if('location' in d && (!d.location || typeof d.location!=='object' || Array.isArray(d.location)
     || Object.entries(d.location).some(([k,v])=>Object.hasOwn(coords,k)?typeof v!=='number'||!Number.isInteger(v)||v<0||v>100000
       : !['field','period_role'].includes(k)||typeof v!=='string'||!Object.hasOwn(fieldNames,v)))) throw Error('invalid_failure_location');
@@ -30,6 +38,7 @@ export function displayComparison(v:Value|undefined,rule:string):string {
   if(v==null)return '확인값 없음';
   if(Array.isArray(v)){
     if(!v.length)return '검출값 없음';
+    if(v[0]==='time'&&v.length===5)return '월화수목금토일'[Number(v[4])]+'요일 '+String(v[1]).padStart(2,'0')+':'+String(v[2]).padStart(2,'0');
     if(v[0]==='time')return v.slice(1).filter(x=>x!==null).map(x=>String(x).padStart(2,'0')).join(':');
     if(v[0]==='date')return v.slice(1).filter(x=>x!==null).join('.');
     if(rule==='schedule_times' && v.length===2 && v.every(n=>typeof n==='number'))
@@ -46,6 +55,12 @@ export function failureLines(d:FailureDetail):string[] {
   const common:Record<string,string>={ai_http_401:'Pro 인증 실패',ai_http_403:'Pro 접근 권한 부족',ai_http_429:'사용량 또는 호출 한도',ai_timeout:'AI 응답 시간 초과',ai_network:'AI 연결 결과 불명',ai_call_budget:'호출 상한 도달',ai_blocked_cost_cap:'비용 상한 도달',ai_http_5xx:'AI 서비스 장애'};
   const lines=[labels.stage[d.stage]+' · '+labels.rule[d.rule],(common[d.code]??labels.reason[d.reason])+' ('+d.code+')'];
   if(position)lines.push(position);
+  if(d.koDate||d.jaDate||d.koLabel||d.jaLabel){
+    const cell=(label:string|undefined,date:string|undefined,v:Value|undefined)=>
+      [label,date??(v==null?'해당 날짜 없음':displayComparison(v,d.rule))].filter(Boolean).join(' · ');
+    lines.push('한국어 셀 · '+cell(d.koLabel,d.koDate,d.expected)+' / 일본어 셀 · '+cell(d.jaLabel,d.jaDate,d.actual));
+  }
+  if(d.stage==='translation'&&!position&&['translation_payload','translation_result'].includes(d.rule))lines.push('번역 응답 형식 오류로 문장 위치를 확인할 수 없습니다.');
   if(d.rule==='official_link' && d.reason==='missing'){
     const part=fieldNames[String(d.location?.field)] ?? '번역';
     const location=part.startsWith('일본어') ? part : '일본어 '+part;

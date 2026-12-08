@@ -215,5 +215,64 @@ if(process.argv.includes('--preview')){
  assert.equal(await page.evaluate(()=>document.documentElement.scrollWidth<=innerWidth),true);
  assert.deepEqual(browserErrors,[]);await page.close();console.log('PASS '+width+'px: operator selection, single dispatch, source quote, draft only, sentence focus, stale edit, no overflow');
  }
+ for(const width of [1280,360])await checkHistoricalBatch(browser,width);
  }finally{await browser.close();}
+}
+
+// A legacy worker returned counts and failure IDs but no frozen job IDs.
+async function checkHistoricalBatch(browser,width){
+ const uid=n=>'22000000-0000-4000-8000-'+String(n).padStart(12,'0');
+ const failed=[0,3,5];
+ const rows=Array.from({length:11},(_,i)=>({job:uid(i),item:uid(100+i),
+   title:i===8?'합성 삼청각':i===9?'합성 자개':i===10?'합성 한강':'합성 축제 '+i,
+   status:failed.includes(i)?'failed':i<9?'completed':'queued',
+   candidate:!failed.includes(i)&&i<9?(i===8?workshop.id:uid(200+i)):null,quality:i===8?'incomplete':'complete'}));
+ const old={requestId:uid(999),command:{kind:'ai',source:'all',limit:'all'},state:'stopped',code:'common_failure',
+   counts:{selected:11,processed_items:9,completed:6,failed:3,unprocessed:2},sourceResults:[],
+   failures:failed.map(i=>({sequence:i+1,source:'seoul_culture_portal',sourceItemId:rows[i].item,
+     terminationConfirmed:true,flow:'continued',stopStage:null,detail:{code:'ai_schema_error',stage:'translation',rule:'unknown',reason:'unknown'}}))};
+ const page=await browser.newPage({viewport:{width,height:820}});page.setDefaultTimeout(6000);
+ let claims=0,qualityState={started:true,result:null},authenticated=false;
+ const portal=structuredClone(workshop);portal.source.name='seoul_culture_portal';portal.content.titleKo='합성 삼청각';
+ await page.route('**/*',async route=>{
+   const req=route.request(),url=new URL(req.url());
+   if(url.origin!==origin)return route.abort();
+   const body=req.postDataJSON?.bind(req);
+   if(url.pathname==='/fixture-pc/status')return route.fulfill({json:{busy:false,run:old}});
+   if(url.pathname==='/api/admin/ai-queue')return route.fulfill({json:{mode:'database',items:[],observed:[],hasMore:false,offset:0,waitingTotal:2,checkedAt:'2026-12-08T02:00:00Z'}});
+   if(url.pathname==='/api/admin/review-assistance'&&req.method()==='POST'){
+     const input=body();
+     if(input.kind==='batch_status')return route.fulfill({json:rows});
+     assert.equal(input.kind,'quality_retry');assert.equal(input.id,workshop.id);authenticated=true;
+     return route.fulfill({json:{run:input.run}});
+   }
+   if(url.pathname==='/api/admin/review-assistance'&&url.searchParams.get('kind')==='quality')return route.fulfill({json:qualityState});
+   if(url.pathname==='/api/admin/review/candidates/'+portal.id)return route.fulfill({json:{mode:'database',item:portal}});
+   if(url.pathname==='/fixture-pc/run'){
+     assert.ok(authenticated);assert.equal(grant.command.kind,'quality_retry');claims++;
+     qualityState={started:true,result:[]};
+     return route.fulfill({json:{busy:false,run:{requestId:grant.requestId,command:grant.command,state:'completed',code:'completed',counts:{completed:1}}}});
+   }
+   const reply=await respond(req.url(),req.method(),req.postData());
+   return route.fulfill({status:reply.status,body:Buffer.from(await reply.arrayBuffer()),headers:Object.fromEntries(reply.headers)}).catch(()=>{});
+ });
+ try{
+   await page.goto(origin);const button=name=>page.getByRole('button',{name,exact:true});
+   await button('PC 연결').click();await page.getByText('PC 연결됨',{exact:true}).waitFor();
+   await button('AI 작업 대기').click();
+   await page.getByRole('heading',{name:'후보 생성 6건 (품질 검수 완료 5건 · 미완료 1건) · 번역 실패 3건 · 미처리 2건'}).waitFor();
+   await page.getByText(/합성 한강 · 현재 대기 목록 대조/).waitFor();
+   const evidence=page.locator('summary').filter({hasText:'합성 축제 3 · 번역 실패 근거'});
+   await evidence.click();await evidence.locator('..').getByText(/당시 세부 사유 미기록/).waitFor();
+   await button('저장된 후보 열기').click();
+   await page.getByText('검수 시작 기록이 있고 완료 결과가 없습니다. 최신 기록을 확인하세요.').waitFor();
+   assert.equal(await button('품질 검수만 다시 실행').count(),0);
+   assert.equal(claims,0);
+   qualityState={started:true,result:null,qualityFailure:'invalid_review',retryAllowed:true};
+   await button('검수 결과 다시 확인').click();
+   await button('품질 검수만 다시 실행').evaluate(b=>{b.click();b.click();});
+   await page.getByText('이 버전에서 추가로 제안된 문구가 없습니다.').waitFor();
+   assert.equal(claims,1);
+   console.log('PASS '+width+'px legacy 6/5/1 + 3 + 2, read-only open, exact portal candidate, unknown blocks replay, quality-only double click dispatched once');
+ }finally{await page.close();}
 }

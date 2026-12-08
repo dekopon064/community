@@ -1,6 +1,7 @@
 "use client";
 import { createContext,useContext,useEffect,useRef,useState } from 'react';
 import type { ReactNode } from 'react';
+import {BatchReviewStatus} from './BatchReviewStatus';
 import {RunFailures} from './RunFailures';
 import {AdviceBatch} from './ReviewAssistance';
 import SuitabilityPanel from './SuitabilityPanel';
@@ -36,12 +37,16 @@ export function PcWorkerProvider({children}:{children:ReactNode}){
     const timer=setInterval(()=>void client.current?.refresh(),2000);return()=>clearInterval(timer);
   },[view.connection,view.run?.state,view.unknown]);
   useEffect(()=>{
-    if(view.run&&['fact_advice','ai'].includes(view.run.command.kind)&&view.run.state!=='running')
+    if(view.run&&['fact_advice','ai','quality_retry'].includes(view.run.command.kind)&&view.run.state!=='running')
       window.dispatchEvent(new Event('review-assistance-finished'));
   },[view.run]);
   return <WorkerContext.Provider value={{view,runs,connect:()=>void client.current?.connect(),refresh:()=>void client.current?.refresh(),run:(command,id)=>void client.current?.run(command,id)}}>{children}</WorkerContext.Provider>;
 }
 function locked(view:PcWorkerView,disabled:boolean){return disabled||view.sending||view.busy||view.unknown||view.connection!=='ready';}
+export function QualityRetryControl({children}:{children:(start?: (id:string)=>void)=>ReactNode}){
+  const {view,run}=useWorker();
+  return children(locked(view,false)?undefined:id=>run({source:'all',kind:'quality_retry',limit:'all'},id));
+}
 export default function PcWorkerPanel({disabled=false,showFactAdvice=false,reviewRevision,onSuitabilityMoved}:{disabled?:boolean;showFactAdvice?:boolean;reviewRevision?:number;onSuitabilityMoved?:(rows:SuitabilityRow[])=>void}){
   const {view,runs,connect,refresh,run}=useWorker();const [source,setSource]=useState('all');
   return <div className="mb-6 border-y border-info-rule py-4">
@@ -70,7 +75,7 @@ export default function PcWorkerPanel({disabled=false,showFactAdvice=false,revie
       status={runs.fact_advice?stateText[runs.fact_advice.state]+' · 제안 결과 '+(runs.fact_advice.counts.completed??0)+'건':undefined}/>}
   </div>;
 }
-export function PcAiRunPanel({disabled=false,onReviewCandidates}:{disabled?:boolean;onReviewCandidates:()=>void}){
+export function PcAiRunPanel({disabled=false,onReviewCandidates,onOpenCandidate}:{disabled?:boolean;onReviewCandidates:()=>void;onOpenCandidate?:(id:string)=>void}){
   const {view,runs,run}=useWorker();const [limit,setLimit]=useState<WorkerCommand['limit']>(1);
   const awaiting = view.awaitingRun?.kind === 'ai';
   const staleRunning = runs.ai?.state === 'running' &&
@@ -86,6 +91,7 @@ export function PcAiRunPanel({disabled=false,onReviewCandidates}:{disabled?:bool
     <p className="text-sm leading-6 text-info-muted">개별 항목의 오류는 재시도 없이 실패로 저장한 뒤 다음 항목을 처리합니다. 개별 응답 불명은 보류 저장이 확인되면 다음 항목으로 넘어갑니다. 공통 장애나 처리·저장 결과를 확인할 수 없는 경우에는 전체 실행을 중단합니다.</p>
     {view.connection!=='ready'&&<p className="text-sm text-info-status">검토 관리 상단에서 PC를 먼저 연결해 주세요.</p>}
     {disabled&&<p className="text-sm text-info-status">편집·저장 중인 내용을 먼저 정리해 주세요.</p>}
+    {!awaiting&&runs.ai&&runs.ai.state!=='running'&&(runs.ai.counts.selected??0)>0&&<BatchReviewStatus key={runs.ai.requestId} run={runs.ai} onOpen={disabled?undefined:onOpenCandidate}/>}
     {!awaiting&&<RunResult run={runs.ai} uncertain={uncertain}/>}
   </section>;
 }
@@ -110,7 +116,8 @@ export function RunResult({run,uncertain=false}:{run?:WorkerRun;uncertain?:boole
     {run.code==='queue_snapshot_changed'&&<p className="mt-2 text-sm leading-6 text-info-status">대상 확인 중 목록이 바뀌어 AI를 시작하지 않았습니다. 최신 목록을 확인한 뒤 새 실행을 요청해 주세요.</p>}
     {run.code==='queue_snapshot_invalid'&&<p className="mt-2 text-sm leading-6 text-info-status">대기 목록의 페이지·식별값을 확인하지 못해 AI를 시작하지 않았습니다.</p>}
     {run.code==='queue_snapshot_limit'&&<p className="mt-2 text-sm leading-6 text-info-status">대기 목록 확인의 안전 범위를 넘어 AI를 시작하지 않았습니다. 일부만 처리한 것을 전체 완료로 표시하지 않습니다.</p>}
-    {run.code==='common_failure'&&<p className="mt-2 text-sm leading-6 text-info-status">공통 오류가 확인되어 나머지 항목을 실행하지 않았습니다.</p>}
+    {run.code.startsWith('quality_')&&<p className="mt-2 text-sm text-info-status">후보 저장 후 품질 검수 단계에서 중단됐습니다. {run.code==='quality_provider_stop'?'PC 실행기의 인증과 사용량 한도를 확인하세요.':run.code==='quality_storage_unknown'?'저장 응답을 확인하지 못했습니다. 후보에서 최신 검수 기록을 확인하세요.':'호출 결과를 확인하지 못했습니다. 후보에서 최신 검수 기록을 확인하세요.'}</p>}
+    {run.code==='common_failure'&&<p className="mt-2 text-sm leading-6 text-info-status">실행이 중단됐습니다. 항목별 진단과 저장된 후보의 품질 검수 상태를 확인하세요.</p>}
     {run.code==='contract_unavailable'&&<p className="mt-2 text-sm leading-6 text-info-status">실행기의 연결 설정과 AI_PROVIDER=chatgpt_plan 설정을 확인해 주세요. 다른 API로 전환하지 않았습니다.</p>}
     {run.code==='retry_registered'&&<p className="mt-2 text-sm leading-6 text-info-status">기존 worker가 재시도 상태를 반환해 이번 실행을 중단했습니다. 같은 항목을 다시 호출하지 않습니다.</p>}
     <p className="mt-2 text-sm leading-6 text-info-muted">검토 목록은 기존 새로고침으로 확인해 주세요. 실행 기록이 없다는 표시만으로 이전 작업 완료를 판단하지 마세요.</p>

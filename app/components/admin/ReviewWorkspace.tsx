@@ -21,7 +21,7 @@ import LocationResearchPanel from "./LocationResearchPanel";
 import MySeoulReviewPanel from "./MySeoulReviewPanel";
 import { myseoulGuidance } from "@/app/lib/review/myseoul-contract";
 import AiQueuePanel from "./AiQueuePanel";
-import PcWorkerPanel,{PcWorkerProvider,PcAiRunPanel} from './PcWorkerPanel';
+import PcWorkerPanel,{PcWorkerProvider,PcAiRunPanel,QualityRetryControl} from './PcWorkerPanel';
 import type {AiReview} from '@/app/lib/review/ai-review';
 import type {SuitabilityRow} from '@/app/lib/review/suitability';
 import TrashPanel from "./TrashPanel";
@@ -213,6 +213,12 @@ export default function ReviewWorkspace() {
     ++listGeneration.current; setNextIndex(null); setCandidateTotal(null); silentSave.current = false;
     setKind(next); setOffset(0); setList([]); setItem(null); setProgramId(null); setMyseoulId(null); setFacts(null); setContent(null); setNotice(""); setError(""); setErrors({}); setLoading(next !== "ai" && next !== "trash");
   }
+  async function openBatchCandidate(id:string){
+    if(busy||dirty||confirmation)return;
+    switchKind('candidates');setBusy(true);
+    try{const data=await call('/api/admin/review/candidates/'+id);accept(data.item);}
+    catch{setError('unavailable');}finally{setBusy(false);}
+  }
   function openAiRecheck(next:AiReview){
     if(busy||dirty||confirmation||!next.recheckPending)return;
     requestedFact.current=next.sourceItemId;
@@ -323,7 +329,7 @@ export default function ReviewWorkspace() {
       <button type="button" aria-current={kind === "trash" ? "page" : undefined} disabled={busy || dirty || Boolean(confirmation)} onClick={() => switchKind("trash")} className={kind === "trash" ? primaryButton : secondaryButton}>휴지통</button>
     </nav>
     <TrashPanel active={kind === "trash"} onBusy={trashBusy} onRestored={restored} />
-    <AiQueuePanel onChanged={restored} active={kind === "ai"} movedSourceIds={aiMoved} onBusy={setAiBlocked} onReview={openAiRecheck} execution={<PcAiRunPanel disabled={busy || dirty || Boolean(confirmation)} onReviewCandidates={()=>switchKind("candidates")}/>}/>
+    <AiQueuePanel onChanged={restored} active={kind === "ai"} movedSourceIds={aiMoved} onBusy={setAiBlocked} onReview={openAiRecheck} execution={<PcAiRunPanel disabled={busy || dirty || Boolean(confirmation)} onReviewCandidates={()=>switchKind("candidates")} onOpenCandidate={openBatchCandidate}/>}/>
     <div hidden={kind === "ai" || kind === "trash"}>
     <p className="my-5 max-w-3xl leading-7 text-info-body">{kind === "facts" ? "원문에서 사실을 확인하고 부족한 판단을 입력하세요. 사실 검토를 통과하면 AI 대기 여부를 확인할 수 있습니다." : publishedMode ? "게시된 글의 한국어·일본어 상세 본문을 수정합니다. ‘공개 본문 저장’은 현재 공개 글에 직접 반영되며, 수정 사유와 전후 이력을 남깁니다." : publicChange ? "공개된 콘텐츠의 원문 변경을 확인합니다. ‘공개 내용 수정·변경 확인’은 현재 공개 글에 직접 반영됩니다." : "AI가 작성한 두 언어의 내용을 확인하세요. 수정 저장은 비공개이며, 최종 공개는 ‘승인하고 게시’로 처리합니다."}</p>
     {loading ? <p className="border-y border-info-rule py-8 text-info-muted" role="status">검토 목록을 불러오는 중입니다.</p> : mode === "local-fixture" && (!error || list.length > 0) ? <p className="mb-6 border-y border-info-rule py-3 text-sm leading-6 text-info-status">로컬 시험 데이터 · 실제 저장·게시 아님 · 서버 재시작 시 시험 내용이 초기화됩니다.</p> : null}
@@ -385,7 +391,7 @@ export default function ReviewWorkspace() {
             {source ? <a href={source} target="_blank" rel="noopener noreferrer" className="inline-flex min-h-11 items-center underline underline-offset-4">공식 원문 열기 (새 창)</a> : <p className="mt-3 text-info-muted">원문 링크를 제공할 수 없습니다.</p>}
             <p className="mt-3 whitespace-pre-wrap break-words leading-7 text-info-body">{item.source.body || "저장된 원문 본문이 없습니다. 원문 링크에서 확인해 주세요."}</p>
           </details>}
-          {item.kind==='candidates'&&item.status==='pending'&&content&&['seoul_reservation','myseoul_program'].includes(item.source.name)&&<CandidateQuality key={'quality-'+item.id+item.version} id={item.id} version={item.version} content={content} saved={item.content} change={setContent} locked={locked}/>}
+          {item.kind==='candidates'&&item.status==='pending'&&content&&['seoul_reservation','myseoul_program','seoul_culture_portal'].includes(item.source.name)&&<QualityRetryControl>{start=><CandidateQuality retry={start} key={'quality-'+item.id+item.version} id={item.id} version={item.version} content={content} saved={item.content} change={setContent} locked={locked}/>}</QualityRetryControl>}
           {item.kind === "candidates" && Object.hasOwn(workerSources, item.source.name) && confirmation !== "publish" && <SeoulCandidateCorrection key={item.id + item.version} id={item.id} content={content ?? item.content} savedContent={item.content} onChange={setContent} disabled={locked} />}
           {item.kind === "candidates" && item.festivalSessionNotices===null && <p role="status">후보 생성 당시의 공연 시각 근거를 불러오지 못했습니다.</p>}
           {item.kind === "candidates" && !!item.festivalSessionNotices?.length && <section className="my-5 border-y border-info-rule py-4" aria-label="공연 시각 검수">

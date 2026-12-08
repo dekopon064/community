@@ -39,6 +39,15 @@ def safe_detail(stage, code, diagnostic):
         for key in ('expected', 'actual'):
             if key in d:
                 result[key] = comparison(d[key])
+    if result['rule']=='cell_date_time':
+        import re
+        for key in ('koLabel','jaLabel'):
+            if d.get(key) in ('공연','프로그램','일시','장소','일정','전시','개막','폐막','公演','プログラム','日時','会場','日程','展示','開幕','閉幕'):
+                result[key]=d[key]
+        for key in ('koDate','jaDate'):
+            token=d.get(key)
+            if isinstance(token,str) and len(token)<=32 and re.fullmatch(r'[0-9]{4} *(?:[./-]|[년年]) *[0-9]{1,2} *(?:[./-]|[월月]) *[0-9]{1,2}[일日]?',token):
+                result[key]=token
     return result
 
 

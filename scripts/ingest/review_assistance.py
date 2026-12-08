@@ -149,7 +149,10 @@ def quality_rows(model, source, facts, content, previous):
     context = {row['field']: content[row['field']] for row in checked}
     payload = model().review_advice('candidate_quality', dict(
         source=source, facts=facts, content=remaining, fullContext=context, alreadyChecked=checked))
-    rows=checked_rows(payload,QUALITY_KEYS)
+    try:
+        rows=checked_rows(payload,QUALITY_KEYS)
+    except ValueError as exc:
+        raise QualityInputError('invalid_review') from exc
     def strings(value):
         if isinstance(value,str): yield value
         elif isinstance(value,dict):
@@ -160,7 +163,7 @@ def quality_rows(model, source, facts, content, previous):
     for row in rows:
         field,before,quote=row['field'],row['before'],row['quote']
         if row['kind'] not in ('fact','style') or field not in content or not before.strip() or content[field].find(before)<0 or content[field].find(before)!=content[field].rfind(before) or (row['kind']=='fact' and not quote.strip()) or (quote and not any(quote in v for v in evidence)) or not row['reason'].strip() or not row['section'].strip():
-            raise ValueError('unanchored_quality_review')
+            raise QualityInputError('unanchored_quality_review')
         if row['after'] and (re.findall(r'https?://[^\s)]+',before)!=re.findall(r'https?://[^\s)]+',row['after']) or before==row['after']):
             row['after']=''
     return sorted(rows,key=lambda row:row['kind']!='fact')
@@ -170,18 +173,30 @@ def review_saved(db,result,context,output,previous):
     factory=getattr(db,'quality_provider',None)
     if not callable(factory) or result['outcome']!='inserted':
         return
-    model=None
+    run = str(uuid4())
+    content = {k:output[k] for k in CONTENT}
+    try:
+        claim = db.invoke('assistance_quality_claim', dict(p_id=result['candidateId'], p_run=run,
+                          p_revision=context['revision'], p_content=content))
+    except Exception:
+        return 'quality_storage_unknown'
+    if claim:
+        return complete_quality(db, factory, result['candidateId'], run, claim, context, content, previous)
+
+
+class QualityInputError(ValueError):
+    pass
+
+
+def complete_quality(db, factory, candidate_id, run, claim, context, content, previous):
+    model = None
     def use():
         nonlocal model
-        if model is None: model=factory()
+        if model is None:
+            model = factory()
         return model
+    receipt = dict(p_id=candidate_id, p_run=run, p_version=claim['version'])
     try:
-        run=str(uuid4())
-        content={k:output[k] for k in CONTENT}
-        args=dict(p_id=result['candidateId'],p_revision=context['revision'],p_content=content,p_run=run)
-        claim=db.invoke('assistance_quality_claim',args)
-        if not claim:
-            return
         native=context.get('nativeConfirmedFacts',{}).get('programFacts') or context['facts']
         # Pass the same public-facing factual fields as the existing generation path.
         facts={k:v for k,v in native.items() if k not in ('editorial_pending','conflicts','missing','operator_note','note')}
@@ -190,7 +205,7 @@ def review_saved(db,result,context,output,previous):
         original={k:observed[k] for k in ('description','evidence','target_raw','target','conditions','venue','session_evidence','period_evidence')
                   if observed.get(k)}
         if not source and not original:
-            return
+            raise QualityInputError("missing_evidence")
         reference={'confirmed':facts,'original':original,'classification':context['facts'] if 'classificationVersion' in context else {},
                    'filters':context.get('filters') or (context.get('filterContext') or {}).get('data',{})}
         if context.get('source')=='seoul_culture_portal':
@@ -203,13 +218,49 @@ def review_saved(db,result,context,output,previous):
                 reference.update(festivalSchedule=generation['confirmedFestivalSchedule'],
                                  festivalFacts=generation['confirmedFestivalFacts'],
                                  omittedSessionTimes=generation['omittedSessionTimes'])
-        rows=quality_rows(use,source,reference,content,previous)
-        if db.invoke('assistance_finish',dict(p_kind='quality',p_id=result['candidateId'],p_version=claim['version'],p_run=run,p_result=rows)) is not True:
-            raise ValueError('save_unconfirmed')
+        rows = quality_rows(use, source, reference, content, previous)
+    except QualityInputError as exc:
+        failure = str(exc)
+    except Exception as exc:
+        provider_codes = {'ai_http_401','ai_http_403','ai_http_429','ai_call_budget',
+                          'ai_cost_bound_breach','ai_blocked_cost_cap','chatgpt_plan_reauthentication_required',
+                          'chatgpt_plan_permission_missing','subscription_sharing_usage_limit_exceeded'}
+        failure = 'provider_stop' if getattr(exc, 'code', '') in provider_codes else 'unknown'
+    else:
+        failure = None
+    if model is not None:
+        try:
+            model.close()
+        except Exception:
+            # Do not publish a retryable receipt when session disposal is uncertain.
+            return 'quality_response_unknown'
+    if failure == 'unknown':
+        return 'quality_response_unknown'
+    if failure:
+        try:
+            confirmed = db.invoke('assistance_quality_failed', {**receipt, 'p_reason':failure})
+        except Exception:
+            confirmed = False
+        if confirmed is not True:
+            return 'quality_storage_unknown'
+        return 'quality_provider_stop' if failure == 'provider_stop' else 'quality_item'
+    try:
+        if db.invoke('assistance_finish', {**receipt,'p_kind':'quality','p_result':rows}) is True:
+            return None
     except Exception:
-        # The candidate succeeded. Stop the outer batch without replaying any generation.
-        return 'common_failure'
-    finally:
-        if model is not None:
-            try: model.close()
-            except Exception: pass
+        pass
+    return 'quality_storage_unknown'
+
+
+def retry_quality(db, factory, run):
+    try:
+        claim = db.invoke('assistance_quality_take', {'p_run':run})
+        if not claim:
+            return dict(state='stopped', code='queue_snapshot_changed', counts={})
+        reason = complete_quality(db, factory, claim['id'], run, claim, claim['context'],
+                                  claim['content'], claim.get('previous'))
+    except Exception:
+        reason = 'quality_storage_unknown'
+    state='unknown' if reason in {'quality_storage_unknown','quality_response_unknown'} else 'stopped'
+    return dict(state='completed' if reason is None else state, code=reason or 'completed',
+                counts={'completed':int(reason is None)})

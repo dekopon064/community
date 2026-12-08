@@ -51,6 +51,19 @@ export async function assistanceRequest(request:Request,deps:{authorize:()=>Prom
     if(request.method!=='POST'||!isSameOriginPost(request))return privateResponse(Response.json({code:'wrong_origin'},{status:403}));
     const body=await request.json().catch(()=>null);
     if(!body||typeof body!=='object')throw new ReviewFailure('invalid_input');
+    if(body.kind==='batch_status'){
+      const {jobs,anchor,sequence,processed,remaining}=body;
+      if(jobs!==null&&(!Array.isArray(jobs)||jobs.length>5000||jobs.some(id=>typeof id!=='string'||!jobUuid.test(id)))||
+        anchor!==null&&!jobUuid.test(anchor)||[sequence,processed,remaining].some(n=>!Number.isInteger(n)||n<0||n>5000))throw new ReviewFailure('invalid_input');
+      return json(await rpc('assistance_batch_status',{p_jobs:jobs,p_anchor:anchor,p_sequence:sequence,p_processed:processed,p_remaining:remaining}));
+    }
+    if(body.kind==='quality_retry'){
+      if(!jobUuid.test(body.id)||!jobUuid.test(body.run)||typeof body.version!=='string'||!/^[a-f0-9]{64}$/.test(body.version))
+        throw new ReviewFailure('invalid_input');
+      const ok=await rpc('assistance_quality_prepare',{p_id:body.id,p_version:body.version,p_run:body.run});
+      if(ok!==true)throw new ReviewFailure('conflict');
+      return json({run:body.run});
+    }
     const {run,items}=body;
     if(!jobUuid.test(run)||!Array.isArray(items)||!items.length||items.length>100||items.some(i=>!i||typeof i.id!=='string'||!jobUuid.test(i.id)||typeof i.version!=='string')||new Set(items.map(i=>i.id)).size!==items.length)
       throw new ReviewFailure('invalid_input');

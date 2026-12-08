@@ -22,7 +22,7 @@ export function RunFailures({run}:{run:WorkerRun}){
     {stop&&<p className="mt-2 text-sm text-info-status">{stop}</p>}
     {!!run.failures?.length&&<details className="mt-3" open={run.failures.length<=3}>
       <summary className="cursor-pointer font-semibold">항목별 처리 진단 {run.failures.length}건</summary>
-      <ol className="mt-2 space-y-3">{run.failures.map(row=><li key={row.sequence} className="border-t border-info-rule pt-2">
+      <ol className="mt-2 space-y-3">{run.failures.map(row=><li id={`ai-diagnostic-${row.sourceItemId}`} tabIndex={-1} key={row.sequence} className="border-t border-info-rule pt-2">
         <p className="font-semibold">{row.sequence}번째 · {row.title && <>{row.title} · </>}{workerSources[row.source]}</p>
         <p className="text-xs break-all">항목 ID {row.sourceItemId}</p>
         {row.response && <><p>{labels.stage[row.detail.stage]} · {labels.response[row.response.code]} ({row.response.code}){row.response.transport && ' · '+labels.transport[row.response.transport]}{row.response.httpStatus && ' · HTTP '+row.response.httpStatus}</p>

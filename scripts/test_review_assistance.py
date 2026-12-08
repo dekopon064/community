@@ -151,7 +151,7 @@ class AssistanceTests(unittest.TestCase):
             db.invoke.side_effect=rpc
             created={'candidateId':'private-id','outcome':'inserted'}
             first=review_saved(db,created,{'revision':'r','facts':{}},data,None)
-            self.assertEqual(first,'common_failure' if fail else None)
+            self.assertEqual(first,{'response':'quality_response_unknown','save':'quality_storage_unknown',None:None}[fail])
             review_saved(db,created,{'revision':'r','facts':{}},data,None)
             self.assertEqual(created['outcome'],'inserted')
             self.assertEqual(saved,[] if fail else [[]]);model.review_advice.assert_called_once()

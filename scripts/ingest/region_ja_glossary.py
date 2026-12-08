@@ -125,8 +125,10 @@ def validate_japanese_output(title_ja: str, content_ja: str, korean_source: str)
     from ingest.korean_navigation_terms import checked_navigation_texts
     source_prose, japanese_prose, missing = checked_navigation_texts(korean_source, content_ja)
     combined = f"{title_ja}\n{content_ja}"
-    if _HANGUL_RE.search(f"{title_ja}\n{japanese_prose}") is not None:
-        raise ValidationError('translation_language', 'untranslated_hangul')
+    for field, prose in (('title_ja', title_ja), ('content_ja', japanese_prose)):
+        if match := _HANGUL_RE.search(prose):
+            raise ValidationError('translation_language', 'untranslated_hangul',
+                                  location={'field': field, 'line': prose.count('\n', 0, match.start()) + 1})
     if missing:
         raise ValidationError('navigation_literal', 'missing_or_mismatched',
                               location={'field': 'content_ja'}, expected=len(missing), actual=0)
