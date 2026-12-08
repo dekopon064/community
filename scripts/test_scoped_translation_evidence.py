@@ -5,6 +5,7 @@ import unittest
 from unittest.mock import Mock
 
 from ingest.ai_errors import ValidationError
+from ingest.ai_chatgpt_plan import ChatGPTPlanAdapter
 from ingest.ai_failure_policy import terminate_no_retry
 from ingest.program_failure_diagnostic import program_failure_detail
 from ingest.region_ja_glossary import validate_japanese_output
@@ -37,8 +38,17 @@ def save_receipt(verify):
     raise AssertionError('invalid translation accepted')
 
 
+def worker_receipt(ko, ja):
+    # Exercise the PC Pro adapter's normal payload and translation validation.
+    adapter = Mock(_summary_ready=True, _translation_attempted=False)
+    adapter._create.return_value = {'title_ja': '日程', 'content_ja': ja}
+    receipt = save_receipt(lambda: ChatGPTPlanAdapter.translate_ja(adapter, '일정', ko))
+    adapter._create.assert_called_once()
+    return receipt
+
+
 def language_receipt(line):
-    return save_receipt(lambda: validate_japanese_output('公演', '紹介\n'*36+line, '안내'))
+    return worker_receipt('안내', '紹介\n'*36+line)
 
 
 def receipts():
@@ -49,7 +59,12 @@ def receipts():
     named = save_receipt(lambda: compare(['공연 A: '+SKATE], ['公演 A：'+SUFFIX.split(' / ')[0]]))
     def edited(original, replacement):
         return save_receipt(lambda: compare([SKATE], [SUFFIX.replace(original, replacement)]))
-    return dict(language=language, hidden=hidden, legacy=legacy, missing=missing, named=named,
+    left = '기본 10:00~21:30 (금,토 ~24:30)'
+    right = '10時～翌日0時30分 /（金・土）通常10時～21時30分'
+    ambiguous = worker_receipt('- 하나\n- 둘\n- 셋\n- '+left, '- 一\n- 二\n- 三\n- '+right)
+    return dict(ambiguous=ambiguous, outside=language_receipt('案内は기린です'),
+                legacy_column={k:v for k,v in hidden.items() if k!='excerptOmission'},
+                language=language, hidden=hidden, legacy=legacy, missing=missing, named=named,
                 missing_friday=edited('金・', ''), minute=edited('30分（金', '45分（金'),
                 rollover=edited('翌日', ''))
 
@@ -176,8 +191,32 @@ class ScopedSchedules(unittest.TestCase):
         detail=save_receipt(lambda:compare(['장소 A 10:00~21:30 / 장소 B 12:00~15:00'],
                                            ['会場 A 金・土10時～翌日0時30分 / 会場 B 12時～15時']))
         self.assertEqual(detail['reason'],'ambiguous')
-        self.assertIsNone(detail['expected'])
-        self.assertNotIn('koExcerpt', detail)
+        self.assertEqual([v[3] for v in detail['expected']], [[21,30],[15,0]])
+        self.assertEqual([v[1] for v in detail['actual']], [48,None])
+        self.assertEqual(detail['koCandidateQuotes'], ['10:00~21:30','12:00~15:00'])
+
+    def test_bounded_candidates_in_ambiguous_text(self):
+        from ingest.translation_validation import _schedule_candidates
+        self.assertEqual(_schedule_candidates('연락처: 010-1234-5678 / 10:00~20:00'), ([], []))
+        readings, quotes = _schedule_candidates('전시 매일 10:00~20:00')
+        self.assertIsNone(readings[0][1])
+        self.assertEqual(quotes, ['10:00~20:00'])
+
+    def test_operation_evidence_at_worker_entry(self):
+        d = receipts()['ambiguous']
+        self.assertEqual(d['location'], {'item':4,'field':'body','period_role':'operation'})
+        self.assertEqual(d['expected'], [['time',0,[10,0],[21,30],0], ['time',48,None,[0,30],1]])
+        self.assertEqual(d['actual'], [['time',None,[10,0],[0,30],1], ['time',0,[10,0],[21,30],0]])
+        self.assertEqual(d['jaCandidateQuotes'][0], '10時～翌日0時30分')
+
+    def test_omission_and_masked_position(self):
+        self.assertEqual(receipts()['outside']['excerptOmission'], 'outside_vocabulary')
+        self.assertEqual(receipts()['hidden']['excerptOmission'], 'protected_line')
+        line = '検索語「예약 확인」を入力してください。案内は공연です。'
+        d = worker_receipt('검색어 ‘예약 확인’을 입력하세요.', '紹介\n'+line)
+        self.assertEqual(d['location'], {'field':'content_ja','line':2,'column':line.index('공연')+1})
+        self.assertIn('공연', d['jaExcerpt'])
+        self.assertNotIn('예약', d['jaExcerpt'])
 
     def test_dance_location(self):
         detail=receipts()['language']

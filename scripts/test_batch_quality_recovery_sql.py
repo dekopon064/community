@@ -109,19 +109,28 @@ def verify(name):
     from test_common_schedule import sample_diagnostic
     assert valid(sample_diagnostic()) == 't'
     sql(next(M.glob('*_anchored_language_excerpt.sql')).read_text(encoding='utf-8'))
+    sql(next(M.glob('*_translation_excerpt_omission.sql')).read_text(encoding='utf-8'))
     from test_scoped_translation_evidence import receipts
     sql(f"insert into machimoa_review.seoul_ai_no_retry_attempts values('{uid(9988)}',now(),'r','{{}}',now(),null)")
+    saved_receipts = {}
     for key, detail in receipts().items():
         assert valid(detail)=='t', key
         encoded=json.dumps(detail,ensure_ascii=False)
         # The real validator guards the receipt written to this synthetic attempt.
         saved=sql(f"update machimoa_review.seoul_ai_no_retry_attempts set failure_detail='{encoded}' where job_id='{uid(9988)}' and machimoa_review.valid_program_failure_detail('{encoded}') returning failure_detail")
-        assert json.loads(saved)==detail
+        saved_receipts[key] = json.loads(saved)
+        assert saved_receipts[key]==detail
     for unsafe in ('案内は홍길동です','案内は사전예약です contact@example.invalid'):
         assert valid({**receipts()['language'],'jaExcerpt':unsafe})=='f'
+    assert valid({**saved_receipts['ambiguous'], 'koCandidateQuotes':['private',None]})=='f'
+    assert valid({**saved_receipts['outside'], 'excerptOmission':'unknown'})=='f'
+    assert valid({**saved_receipts['language'], 'excerptOmission':'protected_line'})=='f'
     assert valid(quote)=='t'
     for unsafe in ('token-secret','010-1234-5678','공연'*33):
         assert valid({**quote,'koExcerpt':unsafe})=='f'
+    import os
+    if output := os.environ.get('LOCAL_TEST_RECEIPTS'):
+        Path(output).write_text(json.dumps(saved_receipts), encoding='utf8')
     print('PASS exact and legacy 6/5/1, 3 failed, 2 queued; unknown, competing claims, lost response, stale edit and permissions')
 
 

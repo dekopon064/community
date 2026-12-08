@@ -133,10 +133,12 @@ def validate_japanese_output(title_ja: str, content_ja: str, korean_source: str)
             original = title_ja if field == 'title_ja' else content_ja
             error = ValidationError('translation_language', 'untranslated_hangul',
                                     location={'field': field, 'line': line, 'column': match.start()-offset+1})
-            excerpt = hangul_excerpt(original[offset:].split('\n', 1)[0], prose[offset:].split('\n', 1)[0],
+            excerpt, omission = hangul_excerpt(original[offset:].split('\n', 1)[0], prose[offset:].split('\n', 1)[0],
                                      match.start()-offset, match.end()-offset)
             if excerpt:
                 error.diagnostic['jaExcerpt'] = excerpt
+            else:
+                error.diagnostic['excerptOmission'] = omission
             raise error
     if missing:
         raise ValidationError('navigation_literal', 'missing_or_mismatched',

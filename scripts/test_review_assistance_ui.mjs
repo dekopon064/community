@@ -1,6 +1,7 @@
 // Real admin workspace and review API handlers, synthetic records, isolated PC transport.
 import assert from 'node:assert/strict';
 import {execFileSync} from 'node:child_process';
+import {readFileSync} from 'node:fs';
 import {readFile} from 'node:fs/promises';
 import {createServer} from 'node:http';
 import path from 'node:path';
@@ -227,13 +228,18 @@ if(process.argv.includes('--preview')||schedulePreview||retryPreview){
    await checkHistoricalBatch(browser,width);
    await checkHistoricalBatch(browser,width,width===360?'privacy':'language');
    await checkHistoricalBatch(browser,width,'postfix');
+   await checkHistoricalBatch(browser,width,'diagnostics');
    await checkMixedRetry({browser,width,origin,respond,assistanceRequest});
-   for(const single of [false,true])await checkManualRetry({browser,width,origin,respond,assistanceRequest,single});
+   for(const single of [false,true])await checkManualRetry({browser,width,origin,respond,assistanceRequest,single,diagnostics:receiptFixture()});
  }
  }finally{await browser.close();}
 }
 
 // A legacy worker returned counts and failure IDs but no frozen job IDs.
+function receiptFixture(){
+  const file=process.env.LOCAL_TEST_RECEIPTS;
+  return JSON.parse(file?readFileSync(file,'utf8'):execFileSync('python',['-B',path.join(root,'scripts/test_scoped_translation_evidence.py'),'--receipts'],{encoding:'utf8'}));
+}
 function historicalFixture(reconciled=false,evidence=false){
  const uid=n=>'22000000-0000-4000-8000-'+String(n).padStart(12,'0');
  const failed=[0,3,5];
@@ -250,8 +256,8 @@ function historicalFixture(reconciled=false,evidence=false){
  const scheduleFailure=JSON.parse(execFileSync('python',['-B',path.join(root,'scripts/test_common_schedule.py'),'--ui-diagnostic'],{encoding:'utf8'}));
  old.failures[2].detail=scheduleFailure;
  if(evidence){
-   const records=JSON.parse(execFileSync('python',['-B',path.join(root,'scripts/test_scoped_translation_evidence.py'),'--receipts'],{encoding:'utf8'}));
-   const keys=evidence==='postfix'?['missing_friday','minute','rollover']:
+   const records=receiptFixture();
+   const keys=evidence==='diagnostics'?['ambiguous','outside','legacy_column']:evidence==='postfix'?['missing_friday','minute','rollover']:
      [evidence==='privacy'?'hidden':'language','legacy','named'];
    old.failures.forEach((row,i)=>{row.detail=records[keys[i]];});
  }
@@ -300,6 +306,17 @@ async function checkHistoricalBatch(browser,width,evidence=false){
    await page.getByText(/합성 한강 · 현재 대기 목록 대조/).waitFor();
    if(evidence){
      const open=async i=>{const row=page.locator('summary').filter({hasText:'합성 축제 '+i+' · 번역 실패 근거'});await row.click();return row.locator('..');};
+     if(evidence==='diagnostics'){
+       const schedule=await open(0);
+       await schedule.getByText(/대응 일정 확인 필요/).waitFor();
+       await schedule.getByText(/한국어 일정 후보 2 · 금·토요일 종료 다음 날 00:30/).waitFor();
+       await schedule.getByText(/일본어 일정 후보 1 · 요일 미확인 10:00 → 다음 날 00:30/).waitFor();
+       await (await open(3)).getByText('안전하게 인용할 수 있는 표현 범위 밖').waitFor();
+       await (await open(5)).getByText('당시 검출 구절 미기록').waitFor();
+       assert.equal(fixture.claims,0);
+       console.log('PASS '+width+'px separate schedule candidates and explicit/legacy omission');
+       return;
+     }
      if(evidence==='postfix'){
        const friday=await open(0);
        await friday.getByText('한국어 판독 · 금요일 종료 다음 날 00:30',{exact:true}).waitFor();

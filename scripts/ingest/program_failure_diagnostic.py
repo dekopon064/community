@@ -49,6 +49,17 @@ def safe_detail(stage, code, diagnostic):
             check = valid_language_excerpt if anchored else valid_excerpt
             if check(d.get(key)):
                 result[key] = d[key]
+    if (result['rule'] == 'translation_language' and result['reason'] == 'untranslated_hangul'
+            and result.get('location', {}).get('column') and 'jaExcerpt' not in result
+            and d.get('excerptOmission') in ('protected_line', 'outside_vocabulary')):
+        result['excerptOmission'] = d['excerptOmission']
+    if result['rule'] == 'dated_schedule_clock' and result['reason'] == 'ambiguous':
+        for key, side in (('koCandidateQuotes', 'expected'), ('jaCandidateQuotes', 'actual')):
+            quotes = d.get(key)
+            values = result.get(side)
+            if (isinstance(quotes, list) and isinstance(values, list) and 1 <= len(quotes) == len(values) <= 6
+                    and all(q is None or valid_excerpt(q) for q in quotes)):
+                result[key] = quotes
     scope = d.get('scopeLabel')
     if result['rule']=='dated_schedule_clock' and isinstance(scope,str):
         import re

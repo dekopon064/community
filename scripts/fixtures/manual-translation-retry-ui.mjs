@@ -1,12 +1,16 @@
 import assert from 'node:assert/strict';
 
-export async function checkManualRetry({browser,width,origin,respond,assistanceRequest,single=false}){
+export async function checkManualRetry({browser,width,origin,respond,assistanceRequest,single=false,diagnostics}){
   const page=await browser.newPage({viewport:{width,height:800}});
   const rows=['마포 M 클래식 축제','서울 한국춤 페스티벌','서울광장 스케이트장'].map((title,i)=>({
     jobId:'21000000-0000-4000-8000-'+String(i+1).padStart(12,'0'),title,sourceName:'seoul_culture_portal',
     sourceItemId:'22000000-0000-4000-8000-'+String(i+1).padStart(12,'0'),reason:'ready',attempt:String(i+1).repeat(64),
     detail:{stage:'translation',reason:'added',rule:'cell_date_time',code:'ai_schema_error',koExcerpt:'개막공연',
       jaExcerpt:'開幕公演 2026年12月7日',expected:null,actual:['date',2026,12,7]}}));
+  if(diagnostics){
+    rows[1].detail=diagnostics.outside;
+    rows[2].detail=diagnostics.ambiguous;
+  }
   const plans=new Map(),reports=new Map(),dispatch=[];
   const json=data=>Response.json(data);
   let grant,last=null;
@@ -45,6 +49,17 @@ export async function checkManualRetry({browser,width,origin,respond,assistanceR
     const all=panel.getByLabel('재실행 가능한 글 전체 선택');
     await panel.getByText('실패 근거 보기').first().click();
     await panel.getByText('한국어 구절 · 개막공연').first().waitFor();
+    if(diagnostics){
+      const dance=panel.getByRole('article').filter({hasText:rows[1].title});
+      await dance.getByText('실패 근거 보기').click();
+      await dance.getByText('안전하게 인용할 수 있는 표현 범위 밖').waitFor();
+      const skate=panel.getByRole('article').filter({hasText:rows[2].title});
+      await skate.getByText('실패 근거 보기').click();
+      await skate.getByText(/한국어 일정 후보 2 · 금·토요일 종료 다음 날 00:30/).waitFor();
+      await skate.getByText(/일본어 일정 후보 1 · 요일 미확인 10:00 → 다음 날 00:30/).waitFor();
+      assert.equal(plans.size,0);
+      assert.equal(dispatch.length,0);
+    }
     await all.check();await panel.getByLabel(rows[2].title).uncheck();
     assert.ok(await button('선택한 2건 다시 실행').isDisabled());
     await button('PC 연결').click();await page.getByText('PC 연결됨',{exact:true}).waitFor();

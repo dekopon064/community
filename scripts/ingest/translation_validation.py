@@ -13,7 +13,7 @@ from itertools import zip_longest
 import re
 import unicodedata
 
-from ingest.schedule_excerpt import add_schedule_excerpts, valid_excerpt
+from ingest.schedule_excerpt import add_schedule_excerpts, protected_schedule_context, valid_excerpt
 from ingest.ai_errors import ValidationError, validation_location
 from ingest.body_sections import normalize_schedule_heading
 from ingest.body_markdown import read_body, inline_text, comparison_text, strong_spans, is_weekday_matrix, link_targets
@@ -338,6 +338,52 @@ def _named_pair(left, right):
                                  for entry in place_entries()))
 
 
+def _schedule_candidates(text):
+    """Describe this fragment for review only. Never use candidates to pass a translation."""
+    if protected_schedule_context(text):
+        return [], []
+    _, parts = _split_schedule(text)
+    readings = []
+    quotes = []
+    for match in _CLAUSE.finditer(text):
+        opening, dash = match['opening'], match['dash']
+        if (opening and not dash) or (not opening and not (dash or match['until'])):
+            continue
+        days = match['days'] or match['suffix'] or ''
+        _, mask, start, end, rollover = _interval_value(match, days)
+        embedded_day = (match['days'] and match.start('days') > 0
+                        and text[match.start('days') - 1].isalnum() and parts is None)
+        if embedded_day or (not days and not match['base'] and parts is None):
+            mask = None  # No established base or weekday for this activity.
+        if match['suffix'] and (match['base'] or match['days'] and
+                                _weekday_mask(match['days']) != _weekday_mask(match['suffix'])):
+            mask = None
+        readings.append(('time', mask, start, end, rollover))
+        quote = match[0].strip()
+        if not valid_excerpt(quote):
+            first = next(match.start(key) for key in ('opening', 'tomorrow', 'closing') if match[key])
+            quote = text[first:match.end('closing')]
+        if embedded_day:
+            quote = text[match.end('days'):match.end()].strip()
+        quotes.append(quote if valid_excerpt(quote) else None)
+        if len(readings) == 6:
+            break
+    return readings, quotes
+
+
+def _ambiguous_schedule(ko, ja):
+    left, ko_quotes = _schedule_candidates(ko)
+    right, ja_quotes = _schedule_candidates(ja)
+    error = ValidationError('dated_schedule_clock', 'ambiguous', location={'period_role': 'operation'},
+                            expected=left, actual=right)
+    for key, quotes in (('koCandidateQuotes', ko_quotes), ('jaCandidateQuotes', ja_quotes)):
+        if quotes:
+            error.diagnostic[key] = quotes
+    if not (left or right):
+        add_schedule_excerpts(error, ko, ja)
+    return error
+
+
 def _compare_operating_schedule(ko, ja):
     """Consume only a proven pair of complete operating schedules."""
     left_name, left = _split_schedule(ko)
@@ -346,15 +392,14 @@ def _compare_operating_schedule(ko, ja):
         for text, parsed, counterpart in ((ja, right, left), (ko, left, right)):
             if parsed is None and counterpart and (_DETACHED_DAYS.search(text) or any(
                     m['suffix'] and (m['base'] or m['days']) for m in _CLAUSE.finditer(text))):
-                raise ValidationError('dated_schedule_clock', 'ambiguous',
-                                      location={'period_role': 'operation'})
+                raise _ambiguous_schedule(ko, ja)
         return False
     if not (_scope_label(left_name or '') or _scope_label(right_name or '')) and not any(len(side) > 1 or any(v[0][2] is None for v in side.values())
                                                   for side in (left, right)):
         return False
     label = _scope_label(left_name or '')
     if not _named_pair(left_name, right_name):
-        error = ValidationError('dated_schedule_clock','ambiguous',location={'period_role':'operation'})
+        error = _ambiguous_schedule(ko, ja)
         if label:
             error.diagnostic['scopeLabel'] = label
         raise error
@@ -478,7 +523,7 @@ def _schedule_inventory_view(korean, japanese):
                     source_ranges = [_interval_value(m, '') for m in _PLAIN_RANGE.finditer(a)]
                     target_ranges = [_interval_value(m, '') for m in _PLAIN_RANGE.finditer(b)]
                     if max(len(source_ranges), len(target_ranges)) > 1 and source_ranges != target_ranges:
-                        raise ValidationError('dated_schedule_clock','ambiguous')
+                        raise _ambiguous_schedule(a, b)
         right[index] = '|'.join(dst)
     return '\n'.join(right)
 
@@ -487,7 +532,7 @@ def _interval_value(match, days):
     start = _clock_pair(match['opening'])
     end = _clock_pair(match['closing'])
     mask = _weekday_mask(days)
-    rollover = int(bool(match['tomorrow']) or end[0] == 24 or end < start)
+    rollover = int(bool(match['tomorrow']) or end[0] == 24 or (start is not None and end < start))
     # Keep invalid readings too, so the diagnostic can identify the bad side.
     if end[0] == 24 and end[1] < 60:
         end = (0, end[1])
@@ -874,6 +919,9 @@ def _validate_cell(korean: str, japanese: str, *, known_years: frozenset = froze
             return
         _compare_cell(korean, japanese, known_years=known_years, bare_dates=bare_dates)
     except ValidationError as error:
+        if (error.diagnostic['rule'] == 'dated_schedule_clock' and error.diagnostic['reason'] == 'ambiguous'
+                and error.diagnostic.get('location', {}).get('period_role') != 'operation'):
+            raise _ambiguous_schedule(korean, japanese) from error
         if (error.diagnostic.get('location', {}).get('period_role') != 'operation'
                 and error.diagnostic.get('rule') != 'dated_schedule_clock'):
             add_schedule_excerpts(error, inline_text(korean), inline_text(japanese))
@@ -996,7 +1044,7 @@ def _validate_markdown(korean: str, japanese: str, *, report=None, seoul_grouped
                         scope = _scope_label(inline_text(source_cell))
                         if scope and scope != _scope_label(inline_text(target_cell)) and any(
                                 _schedule_clauses(inline_text(cell)) for cell in source_row[1:]):
-                            error = ValidationError('dated_schedule_clock','ambiguous')
+                            error = _ambiguous_schedule(inline_text(source_cell), inline_text(target_cell))
                             error.diagnostic['scopeLabel'] = scope
                             raise error
                     if grouped:

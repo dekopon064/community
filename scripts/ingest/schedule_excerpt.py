@@ -14,6 +14,10 @@ def valid_excerpt(value):
             and ''.join(m[0] for m in _TOKEN.finditer(value)) == value and any(c.isalnum() for c in value))
 
 
+def protected_schedule_context(text):
+    return bool(_UNSAFE.search(text))
+
+
 def _excerpt(text, value):
     # Do not take a substring of a sensitive line. Never emit an arbitrary name or identifier.
     if not text or _UNSAFE.search(text):
@@ -65,10 +69,10 @@ def hangul_excerpt(original_line, masked_line, start, end):
     if _UNSAFE.search(original_line) or re.search(
             r'성명|이름|주소|담당자|주민번호|氏名|住所|担当者|メール|トークン|携帯|'
             r'\b(?:sk-|gh[pousr]_|eyJ[A-Za-z0-9_-]+\.)|\d{2,4}[.\s]\d{3,4}[.\s]\d{4}', original_line, re.I):
-        return None
+        return None, "protected_line"
     word = masked_line[start:end]
     if not _LANGUAGE_TERM.fullmatch(word):
-        return None
+        return None, 'outside_vocabulary'
     # Take adjacent Japanese context without quoting masked or unrelated Korean.
     left = start
     right = end
@@ -82,8 +86,8 @@ def hangul_excerpt(original_line, masked_line, start, end):
         right = match.end()
     snippet = masked_line[left:right].strip()
     if valid_language_excerpt(snippet) and snippet in original_line:
-        return snippet
-    return word
+        return snippet, None
+    return word, None
 
 
 def add_schedule_excerpts(error, korean, japanese, *, contexts=None):
