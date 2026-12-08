@@ -49,6 +49,43 @@ def _excerpt(text, value):
     return None
 
 
+
+_LANGUAGE = json.loads((Path(__file__).resolve().parents[2] / 'app/lib/pc-worker/language-excerpt.json').read_text(encoding='utf-8'))
+_LANGUAGE_TOKEN = re.compile(_LANGUAGE['context'])
+_LANGUAGE_TERM = re.compile(_LANGUAGE['term'])
+_LANGUAGE_QUOTE = re.compile(f"(?:{_LANGUAGE['context']})*{_LANGUAGE['term']}(?:{_LANGUAGE['context']})*")
+
+
+def valid_language_excerpt(value):
+    return isinstance(value, str) and 0 < len(value) <= 64 and bool(_LANGUAGE_QUOTE.fullmatch(value))
+
+
+def hangul_excerpt(original_line, masked_line, start, end):
+    """Quote only a whole detected run, anchored in a verified public vocabulary."""
+    if _UNSAFE.search(original_line) or re.search(
+            r'성명|이름|주소|담당자|주민번호|氏名|住所|担当者|メール|トークン|携帯|'
+            r'\b(?:sk-|gh[pousr]_|eyJ[A-Za-z0-9_-]+\.)|\d{2,4}[.\s]\d{3,4}[.\s]\d{4}', original_line, re.I):
+        return None
+    word = masked_line[start:end]
+    if not _LANGUAGE_TERM.fullmatch(word):
+        return None
+    # Take adjacent Japanese context without quoting masked or unrelated Korean.
+    left = start
+    right = end
+    for match in reversed(list(_LANGUAGE_TOKEN.finditer(masked_line[:start]))):
+        if match.end() != left or start - match.start() > 18 or re.search('[가-힣]', match[0]):
+            break
+        left = match.start()
+    for match in _LANGUAGE_TOKEN.finditer(masked_line, end):
+        if match.start() != right or match.end() - end > 18 or re.search('[가-힣]', match[0]):
+            break
+        right = match.end()
+    snippet = masked_line[left:right].strip()
+    if valid_language_excerpt(snippet) and snippet in original_line:
+        return snippet
+    return word
+
+
 def add_schedule_excerpts(error, korean, japanese, *, contexts=None):
     diagnostic = error.diagnostic
     if diagnostic['rule'] not in RULES:

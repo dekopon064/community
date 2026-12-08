@@ -3,7 +3,7 @@ import json
 from pathlib import Path
 from uuid import UUID
 
-from ingest.schedule_excerpt import RULES as SCHEDULE_RULES, valid_excerpt
+from ingest.schedule_excerpt import RULES as SCHEDULE_RULES, valid_excerpt, valid_language_excerpt
 from ingest.ai_errors import ALLOWED_AI_ERROR_CODES, AiJobError, ValidationError, _diagnostic_location, _FACT_LABELS
 
 LABELS = json.loads((Path(__file__).resolve().parents[2] / 'app/lib/pc-worker/failure-labels.json').read_text(encoding='utf-8'))
@@ -42,8 +42,18 @@ def safe_detail(stage, code, diagnostic):
                 result[key] = comparison(d[key])
     if result['rule'] in SCHEDULE_RULES:
         for key in ('koExcerpt', 'jaExcerpt'):
-            if valid_excerpt(d.get(key)):
+            anchored = (result['rule']=='translation_language' and result['reason']=='untranslated_hangul'
+                        and result.get('location', {}).get('column'))
+            if anchored and key=='koExcerpt':
+                continue
+            check = valid_language_excerpt if anchored else valid_excerpt
+            if check(d.get(key)):
                 result[key] = d[key]
+    scope = d.get('scopeLabel')
+    if result['rule']=='dated_schedule_clock' and isinstance(scope,str):
+        import re
+        if re.fullmatch(r'(?:공연|전시|장소|프로그램|홀|관)(?: [A-Z0-9]{1,3})?', scope):
+            result['scopeLabel'] = scope
     if result['rule']=='cell_date_time':
         import re
         for key in ('koLabel','jaLabel'):

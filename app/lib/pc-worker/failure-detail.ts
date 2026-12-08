@@ -1,6 +1,8 @@
 import labels from './failure-labels.json' with {type:'json'};
 
 import excerptPolicy from './schedule-excerpt.json' with {type:'json'};
+import language from './language-excerpt.json' with {type:'json'};
+const languageQuote = new RegExp('^(?:'+language.context+')*'+language.term+'(?:'+language.context+')*$', 'u');
 const excerptToken = new RegExp('(?:'+excerptPolicy.tokens+')','gu');
 function validExcerpt(text:unknown):text is string {
   return typeof text==='string' && text.length>0 && text.length<=64
@@ -10,7 +12,7 @@ function validExcerpt(text:unknown):text is string {
 type Value = null | boolean | number | string | Value[];
 export type FailureDetail = {
   stage:keyof typeof labels.stage; code:string; rule:keyof typeof labels.rule; reason:keyof typeof labels.reason;
-  koExcerpt?:string;jaExcerpt?:string;koDate?:string;jaDate?:string;koLabel?:string;jaLabel?:string;location?:Record<string,string|number>; expected?:Value; actual?:Value;
+  scopeLabel?:string;koExcerpt?:string;jaExcerpt?:string;koDate?:string;jaDate?:string;koLabel?:string;jaLabel?:string;location?:Record<string,string|number>; expected?:Value; actual?:Value;
 };
 const atoms = new Set('date time people families age count minimum maximum under over approximately'.split(' '));
 const codes = new Set('unknown ai_schema_error ai_or_enqueue_failed ai_refusal ai_unexpected_thinking ai_timeout ai_network ai_call_budget ai_sampling_forbidden ai_cost_bound_breach ai_blocked_cost_cap ai_http_400 ai_http_401 ai_http_403 ai_http_404 ai_http_429 ai_http_4xx ai_http_5xx'.split(' '));
@@ -25,10 +27,17 @@ export function failureDetail(raw:unknown):FailureDetail {
   const d=raw as FailureDetail;
   if(!d || typeof d!=='object' || !Object.hasOwn(labels.stage,d.stage) || !codes.has(d.code)
     || !Object.hasOwn(labels.rule,d.rule) || !Object.hasOwn(labels.reason,d.reason)
-    || Object.keys(d).some(k=>!['stage','code','rule','reason','location','expected','actual','koExcerpt','jaExcerpt','koDate','jaDate','koLabel','jaLabel'].includes(k))
+    || Object.keys(d).some(k=>!['stage','code','rule','reason','location','expected','actual','koExcerpt','jaExcerpt','koDate','jaDate','koLabel','jaLabel','scopeLabel'].includes(k))
     || 'expected' in d && !validValue(d.expected) || 'actual' in d && !validValue(d.actual)) throw Error('invalid_failure_detail');
+  if('scopeLabel' in d && (d.rule!=='dated_schedule_clock'||typeof d.scopeLabel!=='string'
+    || !/^(?:공연|전시|장소|프로그램|홀|관)(?: [A-Z0-9]{1,3})?$/u.test(d.scopeLabel)))throw Error('invalid_schedule_scope');
   for(const key of ['koExcerpt','jaExcerpt'] as const){
-    if(key in d && (!excerptPolicy.rules.includes(d.rule)||!validExcerpt(d[key]))) throw Error('invalid_schedule_excerpt');
+    if(!(key in d))continue;
+    const anchored=d.rule==='translation_language' && d.reason==='untranslated_hangul' && d.location?.column;
+    const value=d[key];
+    const valid=anchored ? key==='jaExcerpt' && typeof value==='string' && value.length<=64 && languageQuote.test(value)
+                         : excerptPolicy.rules.includes(d.rule) && validExcerpt(value);
+    if(!valid)throw Error('invalid_schedule_excerpt');
   }
   for(const label of [d.koLabel,d.jaLabel]){
     if(label!==undefined&&(d.rule!=='cell_date_time'||!['공연','프로그램','일시','장소','일정','전시','개막','폐막','公演','プログラム','日時','会場','日程','展示','開幕','閉幕'].includes(label)))throw Error('invalid_cell_label');
@@ -48,10 +57,10 @@ export function displayComparison(v:Value|undefined,rule:string):string {
   if(v==null)return '확인값 없음';
   if(Array.isArray(v)){
     if(!v.length)return '검출값 없음';
-    if(rule==='dated_schedule_clock' && v[0]==='time' && Array.isArray(v[2]) && Array.isArray(v[3])){
+    if(rule==='dated_schedule_clock' && v[0]==='time' && (v[2]===null || Array.isArray(v[2])) && Array.isArray(v[3])){
       const days=Array.from('월화수목금토일').filter((_,i)=>(Number(v[1]) & (1<<i))!==0).join('·');
       const clock=(pair:Value[])=>pair.map(n=>String(n).padStart(2,'0')).join(':');
-      return (days?days+'요일':'요일 미확인')+' '+clock(v[2])+' → '+(v[4]?'다음 날 ':'')+clock(v[3]);
+      return (days?days+'요일':'요일 미확인')+' '+(v[2]===null?'종료':clock(v[2])+' →')+' '+(v[4]?'다음 날 ':'')+clock(v[3]);
     }
     if(v[0]==='time'&&v.length===5)return '월화수목금토일'[Number(v[4])]+'요일 '+String(v[1]).padStart(2,'0')+':'+String(v[2]).padStart(2,'0');
     if(v[0]==='time')return v.slice(1).filter(x=>x!==null).map(x=>String(x).padStart(2,'0')).join(':');
@@ -68,10 +77,21 @@ export function displayComparison(v:Value|undefined,rule:string):string {
 export function failureLines(d:FailureDetail):string[] {
   const position=Object.entries(d.location??{}).map(([k,v])=>typeof v==='number'?v+coords[k]:fieldNames[v]).join(' · ');
   const common:Record<string,string>={ai_http_401:'Pro 인증 실패',ai_http_403:'Pro 접근 권한 부족',ai_http_429:'사용량 또는 호출 한도',ai_timeout:'AI 응답 시간 초과',ai_network:'AI 연결 결과 불명',ai_call_budget:'호출 상한 도달',ai_blocked_cost_cap:'비용 상한 도달',ai_http_5xx:'AI 서비스 장애'};
-  const reason=(common[d.code]??labels.reason[d.reason])+' ('+d.code+')';
+  const ambiguousSchedule=d.rule==='dated_schedule_clock' && d.reason==='ambiguous';
+  const reason=(common[d.code]??(ambiguousSchedule?'대응 일정 확인 필요':labels.reason[d.reason]))+' ('+d.code+')';
   const lines=[labels.stage[d.stage]+' · '+labels.rule[d.rule]];
   if(!d.koExcerpt&&!d.jaExcerpt)lines.push(reason);
   if(position)lines.push(position);
+  if(d.scopeLabel)lines.push('일정 대상 · '+d.scopeLabel);
+
+  if(d.rule==='translation_language' && d.reason==='untranslated_hangul'){
+    if(!d.location?.column) lines.push('당시 검출 구절 미기록');
+    else if(d.jaExcerpt){
+      const word=d.jaExcerpt.match(/[\u1100-\u11ff\u3130-\u318f\uac00-\ud7a3]+/u)?.[0];
+      if(word) lines.push('검출된 한글 · '+word,'일본어 문맥 · '+d.jaExcerpt);
+    }else lines.push('민감정보 보호로 구절 생략');
+    return lines;
+  }
   if(excerptPolicy.rules.includes(d.rule)){
     if(d.koExcerpt||d.jaExcerpt){
       lines.push('한국어 구절 · '+(d.koExcerpt??'확보된 구절 없음'),'일본어 구절 · '+(d.jaExcerpt??'확보된 구절 없음'));
@@ -96,8 +116,17 @@ export function failureLines(d:FailureDetail):string[] {
   const pairedReading=['cell_date_time','period_date_time','dated_schedule_clock'].includes(d.rule)
     || ['calendar_date','calendar_weekday','clock'].includes(d.rule) && [d.expected,d.actual].some(
       value=>Array.isArray(value) && (value[0]==='date'||value[0]==='time')) && 'expected' in d && d.expected!==null;
+  if(ambiguousSchedule && !('expected' in d) && !('actual' in d))return lines;
   if(pairedReading){
-    const reading=(value:Value|undefined)=>value===undefined?'당시 판독값 미기록':value===null?'대응하는 일정값 미검출':displayComparison(value,d.rule);
+    const scoped=d.location?.period_role==='operation' && d.rule==='dated_schedule_clock';
+    function reading(value:Value|undefined){
+      if(value===undefined)return '당시 판독값 미기록';
+      if(value===null)return scoped||ambiguousSchedule?'대응값 없음':'대응하는 일정값 미검출';
+      const text=displayComparison(value,d.rule);
+      if(scoped && Array.isArray(value) && value[0]==='time' && value[1]===0)
+        return text.replace('요일 미확인','기본 운영 시간');
+      return text;
+    }
     lines.push('한국어 판독 · '+reading(d.expected),'일본어 판독 · '+reading(d.actual));
   }else if('expected' in d || 'actual' in d)lines.push('기준값 '+displayComparison(d.expected,d.rule)+' / 검사값 '+displayComparison(d.actual,d.rule));
   return lines;

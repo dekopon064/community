@@ -223,12 +223,18 @@ if(process.argv.includes('--preview')||schedulePreview||retryPreview){
  assert.equal(await page.evaluate(()=>document.documentElement.scrollWidth<=innerWidth),true);
  assert.deepEqual(browserErrors,[]);await page.close();console.log('PASS '+width+'px: operator selection, single dispatch, source quote, draft only, sentence focus, stale edit, no overflow');
  }
- for(const width of [1280,360]){await checkHistoricalBatch(browser,width);await checkMixedRetry({browser,width,origin,respond,assistanceRequest});for(const single of [false,true])await checkManualRetry({browser,width,origin,respond,assistanceRequest,single});}
+ for(const width of [1280,360]){
+   await checkHistoricalBatch(browser,width);
+   await checkHistoricalBatch(browser,width,width===360?'privacy':'language');
+   await checkHistoricalBatch(browser,width,'postfix');
+   await checkMixedRetry({browser,width,origin,respond,assistanceRequest});
+   for(const single of [false,true])await checkManualRetry({browser,width,origin,respond,assistanceRequest,single});
+ }
  }finally{await browser.close();}
 }
 
 // A legacy worker returned counts and failure IDs but no frozen job IDs.
-function historicalFixture(reconciled=false){
+function historicalFixture(reconciled=false,evidence=false){
  const uid=n=>'22000000-0000-4000-8000-'+String(n).padStart(12,'0');
  const failed=[0,3,5];
  const rows=Array.from({length:11},(_,i)=>({job:uid(i),item:uid(100+i),
@@ -243,6 +249,12 @@ function historicalFixture(reconciled=false){
    koExcerpt:'개막공연',jaExcerpt:'開幕公演 2026年12月7日',expected:null,actual:['date',2026,12,7]});
  const scheduleFailure=JSON.parse(execFileSync('python',['-B',path.join(root,'scripts/test_common_schedule.py'),'--ui-diagnostic'],{encoding:'utf8'}));
  old.failures[2].detail=scheduleFailure;
+ if(evidence){
+   const records=JSON.parse(execFileSync('python',['-B',path.join(root,'scripts/test_scoped_translation_evidence.py'),'--receipts'],{encoding:'utf8'}));
+   const keys=evidence==='postfix'?['missing_friday','minute','rollover']:
+     [evidence==='privacy'?'hidden':'language','legacy','named'];
+   old.failures.forEach((row,i)=>{row.detail=records[keys[i]];});
+ }
  let claims=0,qualityState={started:true,result:null},authenticated=false;
  const portal=structuredClone(workshop);portal.source.name='seoul_culture_portal';portal.content.titleKo='합성 삼청각';
  if(reconciled)qualityState={started:true,result:null,legacyRecovery:true,retryAllowed:true};
@@ -271,8 +283,8 @@ function historicalFixture(reconciled=false){
  };
 }
 
-async function checkHistoricalBatch(browser,width){
- const fixture=historicalFixture(),page=await browser.newPage({viewport:{width,height:820}});
+async function checkHistoricalBatch(browser,width,evidence=false){
+ const fixture=historicalFixture(false,evidence),page=await browser.newPage({viewport:{width,height:820}});
  page.setDefaultTimeout(6000);
  await page.route('**/*',async route=>{
    const req=route.request(),url=new URL(req.url());
@@ -286,8 +298,41 @@ async function checkHistoricalBatch(browser,width){
    await button('AI 작업 대기').click();
    await page.getByRole('heading',{name:'후보 생성 6건 (품질 검수 완료 5건 · 미완료 1건) · 번역 실패 3건 · 미처리 2건'}).waitFor();
    await page.getByText(/합성 한강 · 현재 대기 목록 대조/).waitFor();
-   const evidence=page.locator('summary').filter({hasText:'합성 축제 3 · 번역 실패 근거'});
-   await evidence.click();await evidence.locator('..').getByText(/당시 세부 사유 미기록/).waitFor();
+   if(evidence){
+     const open=async i=>{const row=page.locator('summary').filter({hasText:'합성 축제 '+i+' · 번역 실패 근거'});await row.click();return row.locator('..');};
+     if(evidence==='postfix'){
+       const friday=await open(0);
+       await friday.getByText('한국어 판독 · 금요일 종료 다음 날 00:30',{exact:true}).waitFor();
+       await friday.getByText('일본어 판독 · 대응값 없음',{exact:true}).waitFor();
+       for(const [id,quote,reading] of [[3,'10時～翌日0時45分','다음 날 00:45'],[5,'10時～0時30分','00:30']]){
+         const failure=await open(id);
+         await failure.getByText('한국어 구절 · 금,토 ~24:30',{exact:true}).waitFor();
+         await failure.getByText('일본어 구절 · '+quote,{exact:true}).waitFor();
+         await failure.getByText('한국어 판독 · 금·토요일 종료 다음 날 00:30',{exact:true}).waitFor();
+         await failure.getByText('일본어 판독 · 금·토요일 10:00 → '+reading,{exact:true}).waitFor();
+       }
+       assert.equal(fixture.claims,0);
+       console.log('PASS '+width+'px postfix weekday omission, changed minute and lost next-day qualifier');
+       return;
+     }
+     const missing=await open(5);
+     await missing.getByText('일정 대상 · 공연 A',{exact:true}).waitFor();
+     await missing.getByText('한국어 판독 · 기본 운영 시간 10:00 → 21:30',{exact:true}).waitFor();
+     await missing.getByText('일본어 판독 · 대응값 없음',{exact:true}).waitFor();
+     await (await open(3)).getByText('당시 검출 구절 미기록',{exact:true}).waitFor();
+     const language=await open(0);
+     await language.getByText(/일본어 본문.*37줄/).waitFor();
+     if(width===360)await language.getByText('민감정보 보호로 구절 생략',{exact:true}).waitFor();
+     else{
+       await language.getByText('검출된 한글 · 사전예약',{exact:true}).waitFor();
+       await language.getByText(/일본어 문맥 · .*案内は사전예약です/).waitFor();
+     }
+     assert.equal(fixture.claims,0);
+     console.log('PASS '+width+'px scoped schedule and residual Hangul receipts, read-only');
+     return;
+   }
+   const legacyEvidence=page.locator('summary').filter({hasText:'합성 축제 3 · 번역 실패 근거'});
+   await legacyEvidence.click();await legacyEvidence.locator('..').getByText(/당시 세부 사유 미기록/).waitFor();
    const changed=page.locator('summary').filter({hasText:'합성 축제 0 · 번역 실패 근거'});
    await changed.click();
    await changed.locator('..').getByText('한국어 구절 · 개막공연',{exact:true}).waitFor();

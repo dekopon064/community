@@ -13,7 +13,7 @@ from itertools import zip_longest
 import re
 import unicodedata
 
-from ingest.schedule_excerpt import add_schedule_excerpts
+from ingest.schedule_excerpt import add_schedule_excerpts, valid_excerpt
 from ingest.ai_errors import ValidationError, validation_location
 from ingest.body_sections import normalize_schedule_heading
 from ingest.body_markdown import read_body, inline_text, comparison_text, strong_spans, is_weekday_matrix, link_targets
@@ -223,19 +223,270 @@ _WEEKLY_RANGE = re.compile(
     r" *(?:에는|은|は|の)? *[:：]? *)?"
     r"(?<!\d)(?<!\d:)" + _INTERVAL +
     rf"(?(prefix)| *[（(] *(?P<suffix>{_DAY_LIST}) *[)）])")
-_UNSCOPED_RANGE = re.compile(r"(?<![\d:])" + _INTERVAL)
 
 
-def _interval_value(match, days):
-    def clock(value):
-        hour, *rest = map(int, re.findall(r"\d+", value))
-        return hour, rest[0] if rest else 0
-    start = clock(match['opening'])
-    end = clock(match['closing'])
+_PLAIN_RANGE = re.compile(r"(?<![\d:])" + _INTERVAL)
+
+
+# A cell or list item is one scope only when it contains nothing except the
+# operating schedule. Unrecognised activity names and conditions are boundaries.
+_BASE = r"(?:기본(?:\s*(?:운영\s*)?시간)?|운영\s*시간|通常(?:時|の?(?:営業|運営)?時間)?|基本(?:営業時間)?|営業時間)"
+_SEPARATOR = re.compile(r"[\s(),、（）/;；。]+")
+_CLAUSE_DAYS = rf"{_DAY_WORD}(?:\s*(?:[,·・、]|및|과|와|と|および)\s*{_DAY_WORD})*"
+_PAREN_DAYS = rf"[（(][ \t]*(?P<suffix>{_CLAUSE_DAYS})[ \t]*[)）]"
+_DETACHED_DAYS = re.compile(rf"(?:^|[/;；])[ \t]*{_PAREN_DAYS}")
+_CLAUSE = re.compile(
+    rf"(?:(?P<days>{_CLAUSE_DAYS})|(?P<base>{_BASE}))?"
+    rf"\s*(?:에는|은|는|は)?\s*[:：]?\s*"
+    rf"(?:(?P<opening>{_CLOCK_FORM})\s*)?(?P<dash>[~〜～–—-]|から|부터)?\s*"
+    rf"(?P<tomorrow>다음\s*날|익일|翌日)?\s*(?P<closing>{_CLOCK_FORM})(?P<until>까지|まで)?"
+    rf"(?:[ \t]*(?P<qualifier>{_PAREN_DAYS}))?"
+)
+
+
+def _clock_pair(value):
+    if not value:
+        return None
+    hour, *minute = map(int, re.findall(r'\d+', value))
+    return hour, minute[0] if minute else 0
+
+
+def _weekday_mask(days):
     mask = 0
     for day in re.findall(_DAY_WORD, days):
         alphabet = _DAYS if day[0] in _DAYS else _JA_DAYS
         mask |= 1 << alphabet.index(day[0])
+    return mask
+
+
+def _schedule_clauses(text):
+    parts = {}
+    cursor = 0
+    while cursor < len(text):
+        sep = _SEPARATOR.match(text, cursor)
+        if sep:
+            cursor = sep.end()
+            continue
+        match = _CLAUSE.match(text, cursor)
+        if not match or (match['opening'] and not match['dash']):
+            return None
+        # A trailing weekday list qualifies this closing clock only. In the
+        # official "(금,토 ~24:30)" form the parentheses contain another clock,
+        # so the entire exception remains a separate clause.
+        if match['suffix'] and (match['base'] or match['days'] and
+                                _weekday_mask(match['days']) != _weekday_mask(match['suffix'])):
+            return None
+        days = match['days'] or match['suffix']
+        if not match['opening'] and not (days and (match['dash'] or match['until'])):
+            return None
+        mask = _weekday_mask(days or '')
+        if mask in parts or any(mask & existing for existing in parts):
+            return None
+        start, end = _clock_pair(match['opening']), _clock_pair(match['closing'])
+        explicit_next = bool(match['tomorrow']) or end[0] == 24
+        if end[0] == 24:
+            end = (0, end[1])
+        rollover = int(explicit_next or bool(start and end < start))
+        quote = match[0].strip()
+        if match['suffix'] and not valid_excerpt(quote):
+            # Some weekday separators are outside the safe excerpt vocabulary.
+            # The reading has the full day mask; quote the intact clock instead.
+            quote = text[match.start():match.start('qualifier')].strip()
+        parts[mask] = (('time', mask, start, end, rollover), quote, explicit_next)
+        cursor = match.end()
+    return parts
+
+
+# Scope labels are short, structural labels. Do not persist arbitrary titles.
+_SCOPE_TYPES = {'공연':'공연','公演':'공연','전시':'전시','展示':'전시','장소':'장소','会場':'장소',
+                '프로그램':'프로그램','プログラム':'프로그램','홀':'홀','ホール':'홀','관':'관','館':'관'}
+_SCOPE_WORD = '|'.join(_SCOPE_TYPES)
+_SCOPE_ID = r'[A-Z0-9]{1,3}'
+
+
+def _scope_label(text):
+    text = text.strip()
+    prefix = re.fullmatch(rf'({_SCOPE_WORD})(?:\s*({_SCOPE_ID}))?', text)
+    if prefix:
+        return ' '.join(filter(None, (_SCOPE_TYPES[prefix[1]], prefix[2])))
+    suffix = re.fullmatch(rf'({_SCOPE_ID})\s*({_SCOPE_WORD})', text)
+    if suffix:
+        return f'{_SCOPE_TYPES[suffix[2]]} {suffix[1]}'
+    return None
+
+
+def _split_schedule(text):
+    plain = _schedule_clauses(text)
+    if plain is not None:
+        return None, plain
+    heading = re.match(r'^([^:：|\n]{1,48})\s*[:：]\s*(.+)$', text.strip())
+    if heading and (clauses := _schedule_clauses(heading[2])):
+        return heading[1].strip(), clauses
+    return None, None
+
+
+def _named_pair(left, right):
+    if left is None or right is None:
+        return left == right
+    if _same_schedule_heading(left, right):
+        return True
+    label = _scope_label(left)
+    if label:
+        return label == _scope_label(right)
+    from ingest.place_ja_glossary import place_entries
+    return (left == right or any(left == entry['ko'] and right in entry['accepted_ja']
+                                 for entry in place_entries()))
+
+
+def _compare_operating_schedule(ko, ja):
+    """Consume only a proven pair of complete operating schedules."""
+    left_name, left = _split_schedule(ko)
+    right_name, right = _split_schedule(ja)
+    if left is None or right is None:
+        for text, parsed, counterpart in ((ja, right, left), (ko, left, right)):
+            if parsed is None and counterpart and (_DETACHED_DAYS.search(text) or any(
+                    m['suffix'] and (m['base'] or m['days']) for m in _CLAUSE.finditer(text))):
+                raise ValidationError('dated_schedule_clock', 'ambiguous',
+                                      location={'period_role': 'operation'})
+        return False
+    if not (_scope_label(left_name or '') or _scope_label(right_name or '')) and not any(len(side) > 1 or any(v[0][2] is None for v in side.values())
+                                                  for side in (left, right)):
+        return False
+    label = _scope_label(left_name or '')
+    if not _named_pair(left_name, right_name):
+        error = ValidationError('dated_schedule_clock','ambiguous',location={'period_role':'operation'})
+        if label:
+            error.diagnostic['scopeLabel'] = label
+        raise error
+    # Split a group only when its weekday labels differ across languages.
+    # Comparing each affected day keeps a missing Saturday distinct from a
+    # newly added Friday; textual order plays no part in the match.
+    if left.keys() != right.keys():
+        def individual_days(parts):
+            result = {}
+            for days, (value, quote, explicit_next) in parts.items():
+                for mask in ([0] if not days else [1 << n for n in range(7) if days & (1 << n)]):
+                    result[mask] = (('time', mask, *value[2:]), quote, explicit_next)
+            return result
+        left, right = individual_days(left), individual_days(right)
+    for mask in sorted(left.keys() | right.keys()):
+        a, b = left.get(mask), right.get(mask)
+        expected, actual = a and a[0], b and b[0]
+        reason = 'missing' if not b else 'added' if not a else 'mismatch'
+        if a and b:
+            opening = expected[2]
+            actual_open = actual[2]
+            clocks = [pair for value in (expected, actual) for pair in value[2:4] if pair]
+            invalid = any(hour >= 24 or minute >= 60 for hour, minute in clocks)
+            # A closing-only exception may repeat the documented base opening.
+            same_open = opening == actual_open or (opening is None and 0 in left
+                                                   and actual_open == left[0][0][2])
+            if not invalid and same_open and expected[3:] == actual[3:] and (not a[2] or b[2]):
+                continue
+            if a[2] and not b[2]:
+                actual = (*actual[:4], 0)
+            reason = 'out_of_range' if invalid else 'mismatch'
+        error = ValidationError('dated_schedule_clock', reason, location={'period_role':'operation'},
+                                expected=expected, actual=actual)
+        if label:
+            error.diagnostic['scopeLabel'] = label
+        add_schedule_excerpts(error, a[1] if a else '', b[1] if b else '', contexts=(ko, ja))
+        raise error
+    return True
+
+
+
+_SCOPE_HEADINGS = (
+    (r'일정 안내', r'日程案内'),
+    (r'운영\s*시간|이용\s*시간', r'営業時間|利用時間|運営時間'),
+    (r'공연\s*시간', r'公演時間'),
+    (r'전시\s*시간', r'展示時間'),
+)
+_BULLET = re.compile(r'^(\s*[-*+] +)(.+)$')
+
+
+def _same_schedule_heading(ko, ja):
+    def strip(value):
+        return value.strip(' #*[]:：\t')
+    return any(re.fullmatch(k, strip(ko)) and re.fullmatch(j, strip(ja))
+               for k, j in _SCOPE_HEADINGS)
+
+
+def _scoped_bullet_view(korean, japanese):
+    # A single recognised parent and schedule-only sibling bullets establish
+    # ownership. Never draw a matching clock from another heading or table.
+    left, right = korean.split('\n'), japanese.split('\n')
+    def siblings(lines, start):
+        result = []
+        marker = None
+        for line in lines[start:]:
+            item = _BULLET.fullmatch(line)
+            if not item or (marker and marker != item[1]) or not _schedule_clauses(item[2]):
+                break
+            marker = item[1]
+            result.append(item[2])
+        return marker, result
+
+    for index, (source, target) in enumerate(zip(left, right)):
+        parent = _BULLET.fullmatch(source)
+        other_parent = _BULLET.fullmatch(target)
+        if bool(parent) != bool(other_parent) or (parent and parent[1] != other_parent[1]):
+            continue
+        source_heading = parent[2] if parent else source
+        target_heading = other_parent[2] if other_parent else target
+        scope = _scope_label(source_heading)
+        if not (_same_schedule_heading(source_heading, target_heading)
+                or scope and scope == _scope_label(target_heading)):
+            continue
+        marker, src = siblings(left, index+1)
+        other_marker, dst = siblings(right, index+1)
+        if parent and (not marker or len(marker) <= len(parent[1])):
+            continue
+        if marker != other_marker or max(len(src), len(dst)) < 2:
+            continue
+        with validation_location(field='body', line=index+2):
+            owner = scope + ': ' if scope else ''
+            if (_compare_operating_schedule(owner + ' / '.join(src), owner + ' / '.join(dst))
+                    and len(src) == len(dst)):
+                right[index+1:index+1+len(src)] = left[index+1:index+1+len(src)]
+    return '\n'.join(right)
+
+
+def _schedule_inventory_view(korean, japanese):
+    # Markdown structure/cells have their own checks. Normalize only paired
+    # schedule fragments, so a later inventory check cannot re-pair their clocks.
+    left, right = korean.split('\n'), japanese.split('\n')
+    source_lines = [line for line in left if line.strip()]
+    target_indices = [index for index, line in enumerate(right) if line.strip()]
+    if len(source_lines) != len(target_indices):
+        return japanese
+    for source, index in zip(source_lines, target_indices):
+        target = right[index]
+        src, dst = source.split('|'), target.split('|')
+        if len(src) != len(dst):
+            continue
+        for col, (a, b) in enumerate(zip(src, dst)):
+            bullet = re.match(r'^\s*[-*+] ', a)
+            if bullet and b.startswith(bullet[0]):
+                a, b = a[bullet.end():], b[bullet.end():]
+            with validation_location(line=index+1):
+                if _compare_operating_schedule(a, b):
+                    dst[col] = src[col]
+                elif len(src)==1:
+                    # Unstructured prose has no list/cell check. A changed
+                    # sequence of multiple intervals cannot prove a pairing.
+                    source_ranges = [_interval_value(m, '') for m in _PLAIN_RANGE.finditer(a)]
+                    target_ranges = [_interval_value(m, '') for m in _PLAIN_RANGE.finditer(b)]
+                    if max(len(source_ranges), len(target_ranges)) > 1 and source_ranges != target_ranges:
+                        raise ValidationError('dated_schedule_clock','ambiguous')
+        right[index] = '|'.join(dst)
+    return '\n'.join(right)
+
+
+def _interval_value(match, days):
+    start = _clock_pair(match['opening'])
+    end = _clock_pair(match['closing'])
+    mask = _weekday_mask(days)
     rollover = int(bool(match['tomorrow']) or end[0] == 24 or end < start)
     # Keep invalid readings too, so the diagnostic can identify the bad side.
     if end[0] == 24 and end[1] < 60:
@@ -263,19 +514,18 @@ def _check_weekly_intervals(ko, ja):
         expected, actual = a and a[2], b and b[2]
         if expected == actual and all(h < 24 and m < 60 for h, m in expected[2:4]):
             continue
-        # An unlabelled range still has readable clocks, but no confirmed weekday.
+        # An unpaired exception has no established counterpart in a base range.
         def reading(text, span):
             if span:
                 return span[2], text[span[0]:span[1]]
-            matches = list(_UNSCOPED_RANGE.finditer(text))
-            if len(matches) == 1:
-                return _interval_value(matches[0], ''), matches[0][0]
-            return None, text
+            return None, ''
         expected, source = reading(ko, a)
         actual, target = reading(ja, b)
+        if a and b and a[2][1] != b[2][1]:
+            actual, target = None, ''
         invalid = any(h >= 24 or m >= 60 for v in (expected, actual) if v for h, m in v[2:4])
-        error = ValidationError('dated_schedule_clock', 'out_of_range' if invalid else 'mismatch',
-                                expected=expected, actual=actual)
+        reason = 'out_of_range' if invalid else 'mismatch' if a and b and a[2][1]==b[2][1] else 'ambiguous'
+        error = ValidationError('dated_schedule_clock', reason, expected=expected, actual=actual)
         add_schedule_excerpts(error, source, target, contexts=(ko, ja))
         raise error
     return _interval_clocks(ko, left), _interval_clocks(ja, right)
@@ -620,9 +870,13 @@ def _same_single_schedule(expected, actual, ko, ja):
 
 def _validate_cell(korean: str, japanese: str, *, known_years: frozenset = frozenset(), bare_dates: bool = True) -> None:
     try:
+        if _compare_operating_schedule(korean, japanese):
+            return
         _compare_cell(korean, japanese, known_years=known_years, bare_dates=bare_dates)
     except ValidationError as error:
-        add_schedule_excerpts(error, inline_text(korean), inline_text(japanese))
+        if (error.diagnostic.get('location', {}).get('period_role') != 'operation'
+                and error.diagnostic.get('rule') != 'dated_schedule_clock'):
+            add_schedule_excerpts(error, inline_text(korean), inline_text(japanese))
         raise
 
 
@@ -739,13 +993,26 @@ def _validate_markdown(korean: str, japanese: str, *, report=None, seoul_grouped
                 with _advisory(report, field='body', table=table, row=row, column=column):
                     if column == 1:
                         _validate_role_label(source_cell, target_cell)
+                        scope = _scope_label(inline_text(source_cell))
+                        if scope and scope != _scope_label(inline_text(target_cell)) and any(
+                                _schedule_clauses(inline_text(cell)) for cell in source_row[1:]):
+                            error = ValidationError('dated_schedule_clock','ambiguous')
+                            error.diagnostic['scopeLabel'] = scope
+                            raise error
                     if grouped:
                         _validate_session_exclusion(source_cell, target_cell)
                     if grouped or is_weekday_matrix(source.headers):
                         _validate_weekday_cell(source_cell, target_cell)
                     header = inline_text(source.headers[column - 1]).strip()
                     identifier = re.search(r'(?:버전|식별자|코드|\\b(?:version|ID|code))$', header, re.I)
-                    _validate_cell(source_cell, target_cell, known_years=known_years, bare_dates=not identifier)
+                    try:
+                        _validate_cell(source_cell, target_cell, known_years=known_years, bare_dates=not identifier)
+                    except ValidationError as error:
+                        if column > 1 and error.diagnostic['rule']=='dated_schedule_clock':
+                            label = _scope_label(inline_text(source_row[0]))
+                            if label and label == _scope_label(inline_text(target_row[0])):
+                                error.diagnostic.setdefault('scopeLabel', label)
+                        raise
     for index, (source, target) in enumerate(zip(ko.items, ja.items), 1):
         with _advisory(report, field='body', item=index):
             if (source.section, source.indent, source.number) != (target.section, target.indent, target.number):
@@ -810,6 +1077,8 @@ def _validate_role_label(korean: str, japanese: str) -> None:
 def validate_translation_fidelity(title_ko: str, content_ko: str, title_ja: str, content_ja: str, *, report=None, seoul_grouped=False) -> None:
     content_ko = normalize_schedule_heading(content_ko, 'ko')
     content_ja = normalize_schedule_heading(content_ja, 'ja')
+    with _advisory(report, field='body'):
+        content_ja = _scoped_bullet_view(content_ko, content_ja)
     with _advisory(report, field='title'):
         _validate_links(title_ko, title_ja)
     with _advisory(report, field='title'):
@@ -820,7 +1089,8 @@ def validate_translation_fidelity(title_ko: str, content_ko: str, title_ja: str,
     with _advisory(report, field='body'):
         _validate_links(content_ko, content_ja)
     with _advisory(report, field='body'):
-        _validate_field(content_ko, content_ja, known_years=_date_year_context(content_ko), report=report, field='body')
+        inventory_ja = _schedule_inventory_view(content_ko, content_ja)
+        _validate_field(content_ko, inventory_ja, known_years=_date_year_context(content_ko), report=report, field='body')
     expected = [_HEADERS[h] for h in re.findall(r"(?m)^\s*\[([^\]\n]+)\]", content_ko) if h in _HEADERS]
     actual = [h for h in re.findall(r"(?m)^\s*\[([^\]\n]+)\]", content_ja) if h in _HEADERS.values()]
     with _advisory(report):

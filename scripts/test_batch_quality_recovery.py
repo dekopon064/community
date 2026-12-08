@@ -124,7 +124,7 @@ class BatchQualityTests(unittest.TestCase):
         with self.assertRaises(ValidationError) as failure:
             validate_japanese_output('公演','公演の案内。\n残った한국어','공연')
         detail=safe_detail('translation','ai_schema_error',failure.exception.diagnostic)
-        self.assertEqual((detail['rule'],detail['location']),('translation_language',{'field':'content_ja','line':2}))
+        self.assertEqual((detail['rule'],detail['location']),('translation_language',{'field':'content_ja','line':2,'column':4}))
         with self.assertRaises(ValidationError) as failure:
             validate_translation_payload([])
         detail=safe_detail('translation','ai_schema_error',failure.exception.diagnostic)

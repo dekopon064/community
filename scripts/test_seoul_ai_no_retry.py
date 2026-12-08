@@ -41,6 +41,8 @@ class NoRetryTests(unittest.TestCase):
             del japanese['title_ja']
         if mode == 'ja_clock':
             japanese['content_ja'] = japanese['content_ja'].replace('| 10:00 |', '| 10:30 |', 1)
+        if mode == 'ja_untranslated':
+            japanese['content_ja'] += '\n受付の案内は사전예약です。'
         if mode == 'ja_date':
             japanese['content_ja'] = japanese['content_ja'].replace('2026-10-31', '2026-10-30', 1)
         if mode == 'ja_quantity':
@@ -98,6 +100,15 @@ class NoRetryTests(unittest.TestCase):
             return result, events, calls, len(client.calls)
         finally:
             provider.close()
+
+    def test_anchored_language_evidence_reaches_failure_rpc(self):
+        result, events, calls, count = self.replay(True, 'ja_untranslated')
+        self.assertEqual((result.failed, result.completed, count), (1,0,2))
+        self.assertEqual(calls, ['summary','translation'])
+        rpc, args = events[-1]
+        self.assertEqual(rpc, 'fail_seoul_ai_with_draft')
+        self.assertEqual(args['p_diagnostic']['jaExcerpt'], '受付の案内は사전예약です。')
+        self.assertEqual(args['p_diagnostic']['location']['field'], 'content_ja')
 
     def test_fake_pro_success_uses_existing_fenced_completion(self):
         for classified in (False, True):

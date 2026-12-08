@@ -19,7 +19,7 @@ _ENTRY_RE = re.compile(
     r"^-\s*\{parent_ko: (null|[^,}]+), ko: ([^,]+), level: ([^,]+), "
     r"ja: ([^,]+), status: ([^}]+)\}$"
 )
-_HANGUL_RE = re.compile(r"[\u1100-\u11FF\u3130-\u318F\uAC00-\uD7A3]")
+_HANGUL_RE = re.compile(r"[\u1100-\u11FF\u3130-\u318F\uAC00-\uD7A3]+")
 # Currency expressions, not characters inside ordinary words such as 円滑/円満.
 _YEN = re.compile(r'[￥¥]|[\d０-９一二三四五六七八九十百千万億兆〇零]+(?:[,.，．]\d+)*\s*円|日本円|円建て|円換算|(?<!\w)円(?!\w)')
 
@@ -118,7 +118,7 @@ def regions_in_text(text: str) -> tuple[RegionEntry, ...]:
 
 
 def validate_japanese_output(title_ja: str, content_ja: str, korean_source: str) -> None:
-    from ingest.schedule_excerpt import add_schedule_excerpts
+    from ingest.schedule_excerpt import add_schedule_excerpts, hangul_excerpt
     if not isinstance(title_ja, str) or not title_ja.strip():
         raise ValidationError('required_text_field', 'missing_or_invalid', location={'field': 'title_ja'})
     if not isinstance(content_ja, str) or not content_ja.strip():
@@ -128,10 +128,15 @@ def validate_japanese_output(title_ja: str, content_ja: str, korean_source: str)
     combined = f"{title_ja}\n{content_ja}"
     for field, prose in (('title_ja', title_ja), ('content_ja', japanese_prose)):
         if match := _HANGUL_RE.search(prose):
+            line = prose.count('\n', 0, match.start()) + 1
+            offset = prose.rfind('\n', 0, match.start()) + 1
+            original = title_ja if field == 'title_ja' else content_ja
             error = ValidationError('translation_language', 'untranslated_hangul',
-                                  location={'field': field, 'line': prose.count('\n', 0, match.start()) + 1})
-            # A Japanese line has no proven positional Korean counterpart.
-            add_schedule_excerpts(error, '', prose[prose.rfind('\n',0,match.start())+1:].split('\n',1)[0])
+                                    location={'field': field, 'line': line, 'column': match.start()-offset+1})
+            excerpt = hangul_excerpt(original[offset:].split('\n', 1)[0], prose[offset:].split('\n', 1)[0],
+                                     match.start()-offset, match.end()-offset)
+            if excerpt:
+                error.diagnostic['jaExcerpt'] = excerpt
             raise error
     if missing:
         raise ValidationError('navigation_literal', 'missing_or_mismatched',
