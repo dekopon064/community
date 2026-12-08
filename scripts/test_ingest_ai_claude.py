@@ -125,23 +125,23 @@ def _adapter(client: FakeClient | None = None) -> tuple[ClaudeAdapter, FakeClien
 
 
 class ClaudeContractTests(unittest.TestCase):
-    def test_copied_prompt_schema_hashes(self) -> None:
+    def test_prompt_schema_hashes(self) -> None:
         expected = {
             PROMPTS / "summary_system.txt": (
-                "83ad14af15b430c9d68d73438424456ac0cc3a54e4f04ce6fad87467ab18842e"
+                "0029db23cc1676650f860f3f4e5d0cc86e7b58452d922e795a21502073e71739"
             ),
             PROMPTS / "translation_system.txt": (
-                "7d78c9742a58819766442c7c47dab48ee72efcb60769c2044bddcea1ebf65cc1"
+                "94c1efa51c7245c1fbcc17f3db1a3ae3ddf99b35d5cdf641a05ece4553cfc2b6"
             ),
             SCHEMAS / "summary.schema.json": (
-                "88fb85a1a5cd4a485e15701d3e708d3568c212f1f605665f7300b0a0efedb093"
+                "2614036b7da2dd9373ca4c135544a364ca22db50bcd5c9bef671cc88c38343de"
             ),
             SCHEMAS / "translation.schema.json": (
-                "c52f3c1e1c4c03ec7acd7364cb8e36d7a2d12f2b35c4f256438fac39c7c51d90"
+                "d31394ee7f72ac7b7aacf999c170bd01c767788844c51d7e4125c70338972fd8"
             ),
         }
         for path, digest in expected.items():
-            actual = hashlib.sha256(path.read_bytes()).hexdigest()
+            actual = hashlib.sha256(path.read_bytes().replace(b"\r\n", b"\n")).hexdigest()
             self.assertEqual(actual, digest, path.name)
 
     def test_reserve_exceeds_translation_overhead(self) -> None:

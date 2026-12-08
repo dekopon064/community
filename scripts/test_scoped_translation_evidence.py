@@ -63,7 +63,9 @@ def receipts():
     left = '기본 10:00~21:30 (금,토 ~24:30)'
     right = '10時～翌日0時30分 /（金・土）通常10時～21時30分'
     ambiguous = worker_receipt('- 하나\n- 둘\n- 셋\n- '+left, '- 一\n- 二\n- 三\n- '+right)
-    return dict(ambiguous=ambiguous, outside=language_receipt('案内は기린です'),
+    addition = worker_receipt('- 운영 시간: 10:00~21:30 (금,토 ~24:30)',
+                              '- 営業時間：通常10時～21時30分 / 金・土は10時～翌日0時30分')
+    return dict(added_opening=addition, ambiguous=ambiguous, outside=language_receipt('案内は기린です'),
                 main=worker_receipt('공연', '[主な内容]\n案内は부채춤です。'),
                 menu=worker_receipt('[신청 방법]\n검색어 ‘예약 확인’을 입력하세요.',
                                     '[申請方法]\n検索語「다른 항목」を入力してください。'),
@@ -103,6 +105,32 @@ class ScopedSchedules(unittest.TestCase):
         self.assertEqual(other['reason'],'ambiguous')
         self.assertTrue(other['koCandidateQuotes'] and other['jaCandidateQuotes'])
 
+    def test_exception_opening_claims_and_prompt(self):
+        for ko_days, ja_days in [('금,토','金・土'),('화·목','火・木')]:
+            ko = f'운영 시간: 09:15~21:30 ({ko_days} ~24:45)'
+            full = ko.replace('~24:45','09:15~24:45')
+            base = '通常9時15分～21時30分'
+            closing = ja_days+'は翌日0時45分まで'
+            explicit = closing.replace('翌日','9時15分～翌日')
+            for source, exception in [(ko,closing), (full,explicit)]:
+                target = '営業時間：'+exception+' / '+base
+                compare([source], [target])
+                adapter = Mock(_summary_ready=True, _translation_attempted=False)
+                adapter._create.return_value = {'title_ja':'日程','content_ja':'- '+target}
+                ChatGPTPlanAdapter.translate_ja(adapter, '일정', '- '+source)
+                adapter._create.assert_called_once()
+                instruction = adapter._create.call_args.args[2]
+                self.assertIn('translate only that closing time', instruction)
+                self.assertIn('never copy the base opening time into the exception', instruction)
+            for exception in (explicit, explicit.replace('9時15分','8時')):
+                detail = worker_receipt('- '+ko, '- 営業時間：'+base+' / '+exception)
+                self.assertEqual((detail['rule'],detail['reason']), ('dated_schedule_clock','added'))
+                self.assertIsNone(detail['expected'][2])
+                self.assertEqual(detail['actual'][2], [9,15] if exception==explicit else [8,0])
+                self.assertEqual(detail['expected'][3:], detail['actual'][3:])
+            detail = save_receipt(lambda: compare([full], ['営業時間：'+closing+' / '+base]))
+            self.assertEqual(detail['reason'],'mismatch')
+
     def test_language_context(self):
         source='[신청 방법]\n검색어 ‘예약 확인’을 입력하세요.'
         menu='検索語「예약 확인」を入力してください。'
@@ -122,12 +150,12 @@ class ScopedSchedules(unittest.TestCase):
         self.assertNotIn('jaExcerpt',protected)
 
     def test_skate_order(self):
-        compare([SKATE], [REVERSED])
+        compare([SKATE], ['金・土曜日は翌日0時30分まで / 通常10時～21時30分'])
         compare([SKATE], ['通常10時～21時30分 / 金・土は翌日0時30分まで'])
 
     def test_postfix_order_and_closing_only(self):
         for source, exception, base in (
-                (SKATE, '10時～翌日0時30分（金・土）', '通常10時～21時30分'),
+                (SKATE, '翌日0時30分まで（金・土）', '通常10時～21時30分'),
                 ('수·일 ~24:15 / 기본 07:45~19:20', '翌日0時15分まで (水曜日と日曜日)', '通常7時45分～19時20分')):
             for ja in (exception+' / '+base, base+' / '+exception):
                 with self.subTest(ja=ja):
@@ -172,7 +200,7 @@ class ScopedSchedules(unittest.TestCase):
             validate_translation_fidelity('일정',cells+'| '+SKATE+' | 09:15~18:45 |',
                                            '日程',cells+'| 09:15~18:45 | '+SUFFIX+' |')
         validate_translation_fidelity('일정','운영 시간\n- 기본 10:00~21:30\n- 금,토 ~24:30',
-                                       '日程','営業時間\n- 10時～翌日0時30分（金・土）\n- 通常10時～21時30分')
+                                       '日程','営業時間\n- 翌日0時30分まで（金・土）\n- 通常10時～21時30分')
 
     def test_missing_scope(self):
         detail = receipts()['missing']
@@ -196,7 +224,7 @@ class ScopedSchedules(unittest.TestCase):
 
     def test_reordering_in_list_and_between_lists(self):
         ko='운영 시간\n- 기본 10:00~21:30\n- 금,토 ~24:30'
-        ja='営業時間\n- 金・土曜日は10時～翌日0時30分\n- 通常10時～21時30分'
+        ja='営業時間\n- 金・土曜日は翌日0時30分まで\n- 通常10時～21時30分'
         validate_translation_fidelity('공연',ko,'公演',ja)
         without_base = save_receipt(lambda: validate_translation_fidelity('공연',ko,'公演',ja.split('\n- 通常')[0]))
         self.assertEqual(without_base['expected'][1],0)
@@ -207,18 +235,19 @@ class ScopedSchedules(unittest.TestCase):
 
     def test_nested_activity_stays_with_its_children(self):
         ko = '- 공연 A\n  - 기본 10:00~21:30\n  - 금,토 ~24:30'
-        ja = '- 公演 A\n  - 金・土曜日は10時～翌日0時30分\n  - 通常10時～21時30分'
+        ja = '- 公演 A\n  - 金・土曜日は翌日0時30分まで\n  - 通常10時～21時30分'
         validate_translation_fidelity('일정', ko, '日程', ja)
         with self.assertRaises(ValidationError):
             validate_translation_fidelity('일정', ko, '日程', ja.replace('公演 A','公演 B'))
 
     def test_named_activity_and_excerpt_scope(self):
-        compare(['공연 A: '+SKATE],['公演 A：'+REVERSED])
+        full = SKATE.replace('~24:30','10:00~24:30')
+        compare(['공연 A: '+full],['公演 A：'+REVERSED])
         missing = save_receipt(lambda: compare(['공연 A: '+SKATE],['公演 A：'+REVERSED.split(' / ')[0]]))
         self.assertEqual(missing['scopeLabel'], '공연 A')
         crossed=save_receipt(lambda: compare(['공연 A: '+SKATE], ['公演 B：'+REVERSED]))
         self.assertEqual(crossed['reason'],'ambiguous')
-        compare(['운영 시간: '+SKATE], ['営業時間：'+REVERSED.replace('金・土曜日','金曜日と土曜日')])
+        compare(['운영 시간: '+full], ['営業時間：'+REVERSED.replace('金・土曜日','金曜日と土曜日')])
 
     def test_other_cells_and_activities(self):
         cell=lambda a,b: '| A | B |\n|---|---|\n| '+a+' | '+b+' |'

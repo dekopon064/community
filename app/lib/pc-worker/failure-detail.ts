@@ -69,15 +69,16 @@ export function failureDetail(raw:unknown):FailureDetail {
       : !['field','period_role'].includes(k)||typeof v!=='string'||!Object.hasOwn(fieldNames,v)))) throw Error('invalid_failure_location');
   return d;
 }
+const weekdays = (mask:number) => Array.from('월화수목금토일').filter((_,i)=>(mask & (1<<i))!==0).join('·');
+const clockText = (pair:Value[]) => pair.map(n=>String(n).padStart(2,'0')).join(':');
 const tags:Record<string,string>={people:'명',families:'가족',age:'나이',minimum:'최소',maximum:'최대',under:'미만',over:'초과',approximately:'약',count:'수량'};
 export function displayComparison(v:Value|undefined,rule:string):string {
   if(v==null)return '확인값 없음';
   if(Array.isArray(v)){
     if(!v.length)return '검출값 없음';
     if(rule==='dated_schedule_clock' && v[0]==='time' && (v[2]===null || Array.isArray(v[2])) && Array.isArray(v[3])){
-      const days=Array.from('월화수목금토일').filter((_,i)=>(Number(v[1]) & (1<<i))!==0).join('·');
-      const clock=(pair:Value[])=>pair.map(n=>String(n).padStart(2,'0')).join(':');
-      return (days?days+'요일':'요일 미확인')+' '+(v[2]===null?'종료':clock(v[2])+' →')+' '+(v[4]?'다음 날 ':'')+clock(v[3]);
+      const days=weekdays(Number(v[1]));
+      return (days?days+'요일':'요일 미확인')+' '+(v[2]===null?'종료':clockText(v[2])+' →')+' '+(v[4]?'다음 날 ':'')+clockText(v[3]);
     }
     if(v[0]==='time'&&v.length===5)return '월화수목금토일'[Number(v[4])]+'요일 '+String(v[1]).padStart(2,'0')+':'+String(v[2]).padStart(2,'0');
     if(v[0]==='time')return v.slice(1).filter(x=>x!==null).map(x=>String(x).padStart(2,'0')).join(':');
@@ -99,12 +100,20 @@ export function failureLines(d:FailureDetail):string[] {
   }).join(' · ');
   const common:Record<string,string>={ai_http_401:'Pro 인증 실패',ai_http_403:'Pro 접근 권한 부족',ai_http_429:'사용량 또는 호출 한도',ai_timeout:'AI 응답 시간 초과',ai_network:'AI 연결 결과 불명',ai_call_budget:'호출 상한 도달',ai_blocked_cost_cap:'비용 상한 도달',ai_http_5xx:'AI 서비스 장애'};
   const ambiguousSchedule=d.rule==='dated_schedule_clock' && d.reason==='ambiguous';
-  const reason=(common[d.code]??(ambiguousSchedule?'대응 일정 확인 필요':labels.reason[d.reason]))+' ('+d.code+')';
+  const ko=d.expected, ja=d.actual;
+  const addedOpening=d.rule==='dated_schedule_clock' && d.reason==='added' && d.location?.period_role==='operation'
+    && Array.isArray(ko) && Array.isArray(ja) && ko[0]==='time' && ja[0]==='time'
+    && typeof ko[1]==='number' && ko[1]>0 && ko[1]===ja[1] && ko[2]===null && Array.isArray(ja[2]);
+  const diagnosis=addedOpening?'일본어에 예외 시작 시각 추가':ambiguousSchedule?'대응 일정 확인 필요':labels.reason[d.reason];
+  const reason=(common[d.code]??diagnosis)+' ('+d.code+')';
   const lines=[labels.stage[d.stage]+' · '+labels.rule[d.rule]];
   if(!d.koExcerpt&&!d.jaExcerpt)lines.push(reason);
   if(position)lines.push(position);
   if(d.scopeLabel)lines.push((ambiguousSchedule?'한국어 일정 대상 · ':'일정 대상 · ')+d.scopeLabel);
 
+  if(addedOpening){
+    lines.push(weekdays(ko[1] as number)+'요일 예외 시작 시각', '한국어 · 미기재', '일본어 · '+clockText(ja[2] as Value[]));
+  }
   if(d.rule==='translation_language' && d.reason==='untranslated_hangul'){
     if(d.languageContext)lines.push(language.reasons[d.languageContext]);
     if(!d.location?.column) lines.push('당시 검출 구절 미기록');

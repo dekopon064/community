@@ -288,10 +288,11 @@ def _schedule_clauses(text):
             end = (0, end[1])
         rollover = int(explicit_next or bool(start and end < start))
         quote = match[0].strip()
-        if match['suffix'] and not valid_excerpt(quote):
+        if days and not valid_excerpt(quote):
             # Some weekday separators are outside the safe excerpt vocabulary.
             # The reading has the full day mask; quote the intact clock instead.
-            quote = text[match.start():match.start('qualifier')].strip()
+            first = next(match.start(key) for key in ('opening', 'tomorrow', 'closing') if match[key])
+            quote = text[first:match.end('closing')]
         parts[mask] = (('time', mask, start, end, rollover), quote, explicit_next)
         cursor = match.end()
     return parts
@@ -430,14 +431,17 @@ def _compare_operating_schedule(ko, ja):
             actual_open = actual[2]
             clocks = [pair for value in (expected, actual) for pair in value[2:4] if pair]
             invalid = any(hour >= 24 or minute >= 60 for hour, minute in clocks)
-            # A closing-only exception may repeat the documented base opening.
-            same_open = opening == actual_open or (opening is None and 0 in left
-                                                   and actual_open == left[0][0][2])
-            if not invalid and same_open and expected[3:] == actual[3:] and (not a[2] or b[2]):
+            same_close = expected[3:] == actual[3:] and (not a[2] or b[2])
+            if invalid:
+                reason = 'out_of_range'
+            elif same_close and opening == actual_open:
                 continue
+            elif same_close and mask and opening is None and actual_open is not None:
+                reason = 'added'
+            else:
+                reason = 'mismatch'
             if a[2] and not b[2]:
                 actual = (*actual[:4], 0)
-            reason = 'out_of_range' if invalid else 'mismatch'
         error = ValidationError('dated_schedule_clock', reason, location={'period_role':'operation'},
                                 expected=expected, actual=actual)
         if label:

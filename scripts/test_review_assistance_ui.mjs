@@ -229,6 +229,7 @@ if(process.argv.includes('--preview')||schedulePreview||retryPreview){
    await checkHistoricalBatch(browser,width,width===360?'privacy':'language');
    await checkHistoricalBatch(browser,width,'postfix');
    await checkHistoricalBatch(browser,width,'diagnostics');
+   await checkHistoricalBatch(browser,width,'addedOpening');
    await checkHistoricalBatch(browser,width,'oldContext');
    await checkMixedRetry({browser,width,origin,respond,assistanceRequest});
    for(const single of [false,true])await checkManualRetry({browser,width,origin,respond,assistanceRequest,single,diagnostics:receiptFixture()});
@@ -258,7 +259,7 @@ function historicalFixture(reconciled=false,evidence=false){
  old.failures[2].detail=scheduleFailure;
  if(evidence){
    const records=receiptFixture();
-   const keys=evidence==='oldContext'?['old_dance','old_skate','hidden']:evidence==='diagnostics'?['ambiguous','outside','legacy_column']:evidence==='postfix'?['missing_friday','minute','rollover']:
+   const keys=evidence==='addedOpening'?['added_opening','ambiguous','missing']:evidence==='oldContext'?['old_dance','old_skate','hidden']:evidence==='diagnostics'?['ambiguous','outside','legacy_column']:evidence==='postfix'?['missing_friday','minute','rollover']:
      [evidence==='privacy'?'hidden':'language','legacy','named'];
    old.failures.forEach((row,i)=>{row.detail=records[keys[i]];});
  }
@@ -307,6 +308,20 @@ async function checkHistoricalBatch(browser,width,evidence=false){
    await page.getByText(/합성 한강 · 현재 대기 목록 대조/).waitFor();
    if(evidence){
      const open=async i=>{const row=page.locator('summary').filter({hasText:'합성 축제 '+i+' · 번역 실패 근거'});await row.click();return row.locator('..');};
+     if(evidence==='addedOpening'){
+       const added=await open(0);
+       for(const label of ['일본어에 예외 시작 시각 추가 (ai_schema_error)','금·토요일 예외 시작 시각',
+           '한국어 · 미기재','일본어 · 10:00','한국어 구절 · 금,토 ~24:30','일본어 구절 · 10時～翌日0時30分']){
+         await added.getByText(label,{exact:true}).waitFor();
+       }
+       const ambiguous=await open(3);
+       await ambiguous.getByText(/대응 일정 확인 필요/).waitFor();
+       assert.doesNotMatch(await ambiguous.innerText(),/일본어에 예외 시작 시각 추가/);
+       await (await open(5)).getByText('일본어 판독 · 대응값 없음',{exact:true}).waitFor();
+       assert.equal(fixture.claims,0);
+       console.log('PASS '+width+'px added exception opening, ambiguous scope, and absent schedule');
+       return;
+     }
      if(evidence==='oldContext'){
        const dance=await open(0);
        await dance.getByText(/일본어 본문 · 37줄 · 14열/).waitFor();
