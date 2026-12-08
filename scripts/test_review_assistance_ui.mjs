@@ -229,6 +229,7 @@ if(process.argv.includes('--preview')||schedulePreview||retryPreview){
    await checkHistoricalBatch(browser,width,width===360?'privacy':'language');
    await checkHistoricalBatch(browser,width,'postfix');
    await checkHistoricalBatch(browser,width,'diagnostics');
+   await checkHistoricalBatch(browser,width,'oldContext');
    await checkMixedRetry({browser,width,origin,respond,assistanceRequest});
    for(const single of [false,true])await checkManualRetry({browser,width,origin,respond,assistanceRequest,single,diagnostics:receiptFixture()});
  }
@@ -257,7 +258,7 @@ function historicalFixture(reconciled=false,evidence=false){
  old.failures[2].detail=scheduleFailure;
  if(evidence){
    const records=receiptFixture();
-   const keys=evidence==='diagnostics'?['ambiguous','outside','legacy_column']:evidence==='postfix'?['missing_friday','minute','rollover']:
+   const keys=evidence==='oldContext'?['old_dance','old_skate','hidden']:evidence==='diagnostics'?['ambiguous','outside','legacy_column']:evidence==='postfix'?['missing_friday','minute','rollover']:
      [evidence==='privacy'?'hidden':'language','legacy','named'];
    old.failures.forEach((row,i)=>{row.detail=records[keys[i]];});
  }
@@ -306,6 +307,21 @@ async function checkHistoricalBatch(browser,width,evidence=false){
    await page.getByText(/합성 한강 · 현재 대기 목록 대조/).waitFor();
    if(evidence){
      const open=async i=>{const row=page.locator('summary').filter({hasText:'합성 축제 '+i+' · 번역 실패 근거'});await row.click();return row.locator('..');};
+     if(evidence==='oldContext'){
+       const dance=await open(0);
+       await dance.getByText(/일본어 본문 · 37줄 · 14열/).waitFor();
+       await dance.getByText('안전하게 인용할 수 있는 표현 범위 밖').waitFor();
+       assert.doesNotMatch(await dance.innerText(),/구역 미확인|일반 본문에서|메뉴명·검색어|검출된 한글 ·/);
+       const skate=await open(3);
+       await skate.getByText(/일본어 일정 후보 2 · 금·토요일 종료 다음 날 00:30/).waitFor();
+       assert.match(await skate.innerText(),/대응 일정 확인 필요/);
+       const hidden=await open(5);
+       await hidden.getByText(/구역 미확인/).waitFor();
+       await hidden.getByText('민감정보 보호로 구절 생략').waitFor();
+       assert.equal(fixture.claims,0);
+       console.log('PASS '+width+'px historical receipts unchanged and new protected context');
+       return;
+     }
      if(evidence==='diagnostics'){
        const schedule=await open(0);
        await schedule.getByText(/대응 일정 확인 필요/).waitFor();

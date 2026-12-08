@@ -75,12 +75,37 @@ def navigation_literals(korean):
     return list(_literals(korean, {'[신청 방법]'}, _KO_BEFORE, _KO_AFTER, r'\s*(?:또는|혹은|및|와|과)\s*', _KO_PATH))
 
 
+_JA_APPLICATION = {'[申請方法]', '[申込方法]'}
+
+
+def _japanese_literals(text):
+    return _literals(text, _JA_APPLICATION, _JA_BEFORE, _JA_AFTER,
+                     r'\s*(?:または|もしくは|と|及び|および)\s*', _JA_PATH)
+
+
+def remaining_hangul_context(text, position):
+    """Called only for a span still present after exact navigation literals were masked."""
+    sections = {'[要約]': 'summary', '[対象]': 'audience', '[日程案内]': 'schedule',
+                '[期間・状況]': 'schedule', '[主な内容]': 'main'}
+    offset = 0
+    section = 'unknown'
+    for line in text.splitlines(keepends=True):
+        heading = line.strip()
+        if _SECTION.fullmatch(heading):
+            section = 'application' if heading in _JA_APPLICATION else sections.get(heading, 'unknown')
+        if offset + len(line) > position:
+            break
+        offset += len(line)
+    if section == 'application' and any(start <= position < end for _, start, end in _japanese_literals(text)):
+        return 'application_unmatched_literal'
+    return section
+
+
 def checked_navigation_texts(korean, japanese):
     """Return validation-only views and missing exact literals; no rewrites."""
     source = navigation_literals(korean)
     terms = {term for term, _, _ in source}
-    target = [entry for entry in _literals(japanese, {'[申請方法]', '[申込方法]'}, _JA_BEFORE, _JA_AFTER,
-                                          r'\s*(?:または|もしくは|と|及び|および)\s*', _JA_PATH)
+    target = [entry for entry in _japanese_literals(japanese)
               if entry[0] in terms]
     def mask(text, entries):
         for _, start, end in sorted(entries, key=lambda item: item[1], reverse=True):

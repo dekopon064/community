@@ -55,6 +55,7 @@ def _excerpt(text, value):
 
 
 _LANGUAGE = json.loads((Path(__file__).resolve().parents[2] / 'app/lib/pc-worker/language-excerpt.json').read_text(encoding='utf-8'))
+LANGUAGE_CONTEXTS = frozenset(_LANGUAGE['reasons'])
 _LANGUAGE_TOKEN = re.compile(_LANGUAGE['context'])
 _LANGUAGE_TERM = re.compile(_LANGUAGE['term'])
 _LANGUAGE_QUOTE = re.compile(f"(?:{_LANGUAGE['context']})*{_LANGUAGE['term']}(?:{_LANGUAGE['context']})*")

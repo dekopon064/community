@@ -13,6 +13,7 @@ type Value = null | boolean | number | string | Value[];
 export type FailureDetail = {
   stage:keyof typeof labels.stage; code:string; rule:keyof typeof labels.rule; reason:keyof typeof labels.reason;
   koCandidateQuotes?:(string|null)[];jaCandidateQuotes?:(string|null)[];
+  languageContext?:keyof typeof language.reasons;
   excerptOmission?:'protected_line'|'outside_vocabulary';scopeLabel?:string;koExcerpt?:string;jaExcerpt?:string;koDate?:string;jaDate?:string;koLabel?:string;jaLabel?:string;location?:Record<string,string|number>; expected?:Value; actual?:Value;
 };
 const atoms = new Set('date time people families age count minimum maximum under over approximately'.split(' '));
@@ -28,7 +29,7 @@ export function failureDetail(raw:unknown):FailureDetail {
   const d=raw as FailureDetail;
   if(!d || typeof d!=='object' || !Object.hasOwn(labels.stage,d.stage) || !codes.has(d.code)
     || !Object.hasOwn(labels.rule,d.rule) || !Object.hasOwn(labels.reason,d.reason)
-    || Object.keys(d).some(k=>!['stage','code','rule','reason','location','expected','actual','koExcerpt','jaExcerpt','koDate','jaDate','koLabel','jaLabel','scopeLabel','excerptOmission','koCandidateQuotes','jaCandidateQuotes'].includes(k))
+    || Object.keys(d).some(k=>!['stage','code','rule','reason','location','expected','actual','koExcerpt','jaExcerpt','koDate','jaDate','koLabel','jaLabel','scopeLabel','languageContext','excerptOmission','koCandidateQuotes','jaCandidateQuotes'].includes(k))
     || 'expected' in d && !validValue(d.expected) || 'actual' in d && !validValue(d.actual)) throw Error('invalid_failure_detail');
   for(const [key,side] of [['koCandidateQuotes','expected'],['jaCandidateQuotes','actual']] as const){
     if(!(key in d))continue;
@@ -37,6 +38,10 @@ export function failureDetail(raw:unknown):FailureDetail {
       || !Array.isArray(quotes) || !quotes.length || quotes.length>6 || quotes.length!==values.length
       || !quotes.every(q=>q===null || validExcerpt(q)))throw Error('invalid_candidate_quotes');
   }
+  if('languageContext' in d && (d.rule!=='translation_language' || d.reason!=='untranslated_hangul'
+    || d.location?.field!=='content_ja' || !d.location.line || !d.location.column
+    || typeof d.languageContext!=='string' || !Object.hasOwn(language.reasons,d.languageContext)))
+    throw Error('invalid_language_context');
   if('excerptOmission' in d && (d.rule!=='translation_language' || d.reason!=='untranslated_hangul'
     || !['content_ja','title_ja'].includes(String(d.location?.field)) || !d.location?.column
     || 'jaExcerpt' in d || 'koExcerpt' in d || !['protected_line','outside_vocabulary'].includes(String(d.excerptOmission))))
@@ -101,6 +106,7 @@ export function failureLines(d:FailureDetail):string[] {
   if(d.scopeLabel)lines.push((ambiguousSchedule?'한국어 일정 대상 · ':'일정 대상 · ')+d.scopeLabel);
 
   if(d.rule==='translation_language' && d.reason==='untranslated_hangul'){
+    if(d.languageContext)lines.push(language.reasons[d.languageContext]);
     if(!d.location?.column) lines.push('당시 검출 구절 미기록');
     else if(d.jaExcerpt){
       const word=d.jaExcerpt.match(/[\u1100-\u11ff\u3130-\u318f\uac00-\ud7a3]+/u)?.[0];

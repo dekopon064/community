@@ -315,13 +315,20 @@ def _scope_label(text):
     return None
 
 
+_OPERATING_HEADINGS = (r'운영\s*시간|이용\s*시간', r'営業時間|利用時間|運営時間')
+
+
 def _split_schedule(text):
     plain = _schedule_clauses(text)
     if plain is not None:
         return None, plain
     heading = re.match(r'^([^:：|\n]{1,48})\s*[:：]\s*(.+)$', text.strip())
     if heading and (clauses := _schedule_clauses(heading[2])):
-        return heading[1].strip(), clauses
+        name = heading[1].strip()
+        # An operating-hours label may also be consumed directly by the base clause.
+        if any(re.fullmatch(pattern, name) for pattern in _OPERATING_HEADINGS):
+            return None, clauses
+        return name, clauses
     return None, None
 
 
@@ -443,7 +450,7 @@ def _compare_operating_schedule(ko, ja):
 
 _SCOPE_HEADINGS = (
     (r'일정 안내', r'日程案内'),
-    (r'운영\s*시간|이용\s*시간', r'営業時間|利用時間|運営時間'),
+    _OPERATING_HEADINGS,
     (r'공연\s*시간', r'公演時間'),
     (r'전시\s*시간', r'展示時間'),
 )

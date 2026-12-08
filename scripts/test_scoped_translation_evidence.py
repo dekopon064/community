@@ -55,6 +55,7 @@ def receipts():
     language = language_receipt(DANCE_LINE.replace('입니다', 'です'))
     hidden = language_receipt(DANCE_LINE.replace('입니다', 'です')+' contact@example.invalid')
     legacy = dict(language, location={'field':'content_ja','line':37}, jaExcerpt='10:00')
+    legacy.pop('languageContext', None)
     missing = save_receipt(lambda: compare([SKATE], [REVERSED.split(' / ')[0]]))
     named = save_receipt(lambda: compare(['공연 A: '+SKATE], ['公演 A：'+SUFFIX.split(' / ')[0]]))
     def edited(original, replacement):
@@ -63,13 +64,63 @@ def receipts():
     right = '10時～翌日0時30分 /（金・土）通常10時～21時30分'
     ambiguous = worker_receipt('- 하나\n- 둘\n- 셋\n- '+left, '- 一\n- 二\n- 三\n- '+right)
     return dict(ambiguous=ambiguous, outside=language_receipt('案内は기린です'),
-                legacy_column={k:v for k,v in hidden.items() if k!='excerptOmission'},
+                main=worker_receipt('공연', '[主な内容]\n案内は부채춤です。'),
+                menu=worker_receipt('[신청 방법]\n검색어 ‘예약 확인’을 입력하세요.',
+                                    '[申請方法]\n検索語「다른 항목」を入力してください。'),
+                old_dance={'stage':'translation','code':'ai_schema_error','rule':'translation_language',
+                           'reason':'untranslated_hangul','location':{'field':'content_ja','line':37,'column':14},
+                           'excerptOmission':'outside_vocabulary'},
+                old_skate={**ambiguous, 'actual':ambiguous['expected'],
+                           'koCandidateQuotes':[': 10:00~21:30','금,토 ~24:30'],
+                           'jaCandidateQuotes':['10時～21時30分','翌日0時30分']},
+                legacy_column={k:v for k,v in hidden.items() if k not in ('excerptOmission','languageContext')},
                 language=language, hidden=hidden, legacy=legacy, missing=missing, named=named,
                 missing_friday=edited('金・', ''), minute=edited('30分（金', '45分（金'),
                 rollover=edited('翌日', ''))
 
 
 class ScopedSchedules(unittest.TestCase):
+    def test_generic_hours_heading_with_base_and_exception(self):
+        ko = '운영 시간: 10:00~21:30 (금,토 ~24:30)'
+        ja = '営業時間：通常10時～21時30分 / 金・土は翌日0時30分まで'
+        for variant in (ja, ja.replace('通常',''), '営業時間：金・土は翌日0時30分まで / 通常10時～21時30分'):
+            with self.subTest(ja=variant):
+                validate_translation_fidelity('일정','- '+ko,'日程','- '+variant)
+                compare([ko], [variant])
+        for original, replacement, reason in [('金・','','missing'), ('0時30分','0時45分','mismatch'),
+                                               ('翌日','','mismatch'), ('通常10時～21時30分 / ','','missing')]:
+            with self.subTest(edit=original):
+                detail=worker_receipt('- '+ko,'- '+ja.replace(original,replacement))
+                self.assertEqual((detail['rule'],detail['reason']),('dated_schedule_clock',reason))
+                if reason == 'missing':
+                    self.assertIsNone(detail['actual'])
+                else:
+                    self.assertIsNone(detail['expected'][2])
+                    self.assertNotEqual(detail['expected'][3:], detail['actual'][3:])
+        compare(['이용 시간: 08:15~19:15 (수,일 ~24:45)'],
+                ['利用時間：水・日は翌日0時45分まで / 通常8時15分～19時15分'])
+        other=worker_receipt('- '+ko,'- '+ja.replace('営業時間','公演時間'))
+        self.assertEqual(other['reason'],'ambiguous')
+        self.assertTrue(other['koCandidateQuotes'] and other['jaCandidateQuotes'])
+
+    def test_language_context(self):
+        source='[신청 방법]\n검색어 ‘예약 확인’을 입력하세요.'
+        menu='検索語「예약 확인」を入力してください。'
+        validate_japanese_output('案内','[申請方法]\n'+menu,source)
+        for body, reason in [('[主な内容]\n'+menu,'main'), ('[申込方法]\n'+menu.replace('예약','공연'),'application_unmatched_literal'),
+                             ('[申請方法]\n'+menu+'案内は공연です。','application'),
+                             ('[要約]\n案内は공연です','summary'), ('[期間・状況]\n案内は공연です','schedule'),
+                             ('[対象]\n案内は공연です','audience'), ('[主な内容]\n[임의]','unknown'),
+                             ('[主な内容]\n[X]\n案内は공연です','unknown')]:
+            with self.subTest(body=body):
+                detail=worker_receipt(source,body)
+                self.assertEqual(detail['languageContext'],reason)
+                if reason=='application':
+                    self.assertEqual(detail['location']['column'],body.splitlines()[1].index('공연')+1)
+        protected=worker_receipt(source,'[主な内容]\n案内は공연です contact@example.invalid')
+        self.assertEqual((protected['languageContext'],protected['excerptOmission']),('main','protected_line'))
+        self.assertNotIn('jaExcerpt',protected)
+
     def test_skate_order(self):
         compare([SKATE], [REVERSED])
         compare([SKATE], ['通常10時～21時30分 / 金・土は翌日0時30分まで'])

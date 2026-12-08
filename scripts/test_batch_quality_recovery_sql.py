@@ -110,6 +110,7 @@ def verify(name):
     assert valid(sample_diagnostic()) == 't'
     sql(next(M.glob('*_anchored_language_excerpt.sql')).read_text(encoding='utf-8'))
     sql(next(M.glob('*_translation_excerpt_omission.sql')).read_text(encoding='utf-8'))
+    sql(next(M.glob('*_translation_language_context.sql')).read_text(encoding='utf-8'))
     from test_scoped_translation_evidence import receipts
     sql(f"insert into machimoa_review.seoul_ai_no_retry_attempts values('{uid(9988)}',now(),'r','{{}}',now(),null)")
     saved_receipts = {}
@@ -118,13 +119,17 @@ def verify(name):
         encoded=json.dumps(detail,ensure_ascii=False)
         # The real validator guards the receipt written to this synthetic attempt.
         saved=sql(f"update machimoa_review.seoul_ai_no_retry_attempts set failure_detail='{encoded}' where job_id='{uid(9988)}' and machimoa_review.valid_program_failure_detail('{encoded}') returning failure_detail")
-        saved_receipts[key] = json.loads(saved)
+        saved_receipts[key] = json.loads(sql(f"select failure_detail from machimoa_review.seoul_ai_no_retry_attempts where job_id='{uid(9988)}'"))
+        assert json.loads(saved)==saved_receipts[key]
         assert saved_receipts[key]==detail
     for unsafe in ('案内は홍길동です','案内は사전예약です contact@example.invalid'):
         assert valid({**receipts()['language'],'jaExcerpt':unsafe})=='f'
     assert valid({**saved_receipts['ambiguous'], 'koCandidateQuotes':['private',None]})=='f'
     assert valid({**saved_receipts['outside'], 'excerptOmission':'unknown'})=='f'
     assert valid({**saved_receipts['language'], 'excerptOmission':'protected_line'})=='f'
+    assert valid({**saved_receipts['menu'], 'languageContext':'untrusted text'})=='f'
+    assert valid({**saved_receipts['ambiguous'], 'languageContext':'schedule'})=='f'
+    assert valid({**saved_receipts['menu'], 'location':{'field':'content_ja','line':37}})=='f'
     assert valid(quote)=='t'
     for unsafe in ('token-secret','010-1234-5678','공연'*33):
         assert valid({**quote,'koExcerpt':unsafe})=='f'

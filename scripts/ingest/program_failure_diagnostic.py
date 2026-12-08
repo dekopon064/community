@@ -3,7 +3,7 @@ import json
 from pathlib import Path
 from uuid import UUID
 
-from ingest.schedule_excerpt import RULES as SCHEDULE_RULES, valid_excerpt, valid_language_excerpt
+from ingest.schedule_excerpt import LANGUAGE_CONTEXTS, RULES as SCHEDULE_RULES, valid_excerpt, valid_language_excerpt
 from ingest.ai_errors import ALLOWED_AI_ERROR_CODES, AiJobError, ValidationError, _diagnostic_location, _FACT_LABELS
 
 LABELS = json.loads((Path(__file__).resolve().parents[2] / 'app/lib/pc-worker/failure-labels.json').read_text(encoding='utf-8'))
@@ -53,6 +53,12 @@ def safe_detail(stage, code, diagnostic):
             and result.get('location', {}).get('column') and 'jaExcerpt' not in result
             and d.get('excerptOmission') in ('protected_line', 'outside_vocabulary')):
         result['excerptOmission'] = d['excerptOmission']
+    position = result.get('location', {})
+    context = d.get('languageContext')
+    if (result['rule'] == 'translation_language' and result['reason'] == 'untranslated_hangul'
+            and position.get('field') == 'content_ja' and position.get('line') and position.get('column')
+            and isinstance(context, str) and context in LANGUAGE_CONTEXTS):
+        result['languageContext'] = context
     if result['rule'] == 'dated_schedule_clock' and result['reason'] == 'ambiguous':
         for key, side in (('koCandidateQuotes', 'expected'), ('jaCandidateQuotes', 'actual')):
             quotes = d.get(key)

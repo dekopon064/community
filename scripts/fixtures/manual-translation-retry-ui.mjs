@@ -8,7 +8,7 @@ export async function checkManualRetry({browser,width,origin,respond,assistanceR
     detail:{stage:'translation',reason:'added',rule:'cell_date_time',code:'ai_schema_error',koExcerpt:'개막공연',
       jaExcerpt:'開幕公演 2026年12月7日',expected:null,actual:['date',2026,12,7]}}));
   if(diagnostics){
-    rows[1].detail=diagnostics.outside;
+    rows[1].detail=single?diagnostics.menu:diagnostics.main;
     rows[2].detail=diagnostics.ambiguous;
   }
   const plans=new Map(),reports=new Map(),dispatch=[];
@@ -52,6 +52,7 @@ export async function checkManualRetry({browser,width,origin,respond,assistanceR
     if(diagnostics){
       const dance=panel.getByRole('article').filter({hasText:rows[1].title});
       await dance.getByText('실패 근거 보기').click();
+      await dance.getByText(single?'신청 방법 · 원문과 일치하는 메뉴명·검색어 확인 안 됨':'주요 내용 · 일반 본문에서 한글 검출').waitFor();
       await dance.getByText('안전하게 인용할 수 있는 표현 범위 밖').waitFor();
       const skate=panel.getByRole('article').filter({hasText:rows[2].title});
       await skate.getByText('실패 근거 보기').click();

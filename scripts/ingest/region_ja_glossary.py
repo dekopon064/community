@@ -123,7 +123,7 @@ def validate_japanese_output(title_ja: str, content_ja: str, korean_source: str)
         raise ValidationError('required_text_field', 'missing_or_invalid', location={'field': 'title_ja'})
     if not isinstance(content_ja, str) or not content_ja.strip():
         raise ValidationError('required_text_field', 'missing_or_invalid', location={'field': 'content_ja'})
-    from ingest.korean_navigation_terms import checked_navigation_texts
+    from ingest.korean_navigation_terms import checked_navigation_texts, remaining_hangul_context
     source_prose, japanese_prose, missing = checked_navigation_texts(korean_source, content_ja)
     combined = f"{title_ja}\n{content_ja}"
     for field, prose in (('title_ja', title_ja), ('content_ja', japanese_prose)):
@@ -133,6 +133,8 @@ def validate_japanese_output(title_ja: str, content_ja: str, korean_source: str)
             original = title_ja if field == 'title_ja' else content_ja
             error = ValidationError('translation_language', 'untranslated_hangul',
                                     location={'field': field, 'line': line, 'column': match.start()-offset+1})
+            if field == 'content_ja':
+                error.diagnostic['languageContext'] = remaining_hangul_context(original, match.start())
             excerpt, omission = hangul_excerpt(original[offset:].split('\n', 1)[0], prose[offset:].split('\n', 1)[0],
                                      match.start()-offset, match.end()-offset)
             if excerpt:
