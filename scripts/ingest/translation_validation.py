@@ -12,6 +12,7 @@ from decimal import Decimal
 import re
 import unicodedata
 
+from ingest.schedule_excerpt import add_schedule_excerpts
 from ingest.ai_errors import ValidationError, validation_location
 from ingest.body_sections import normalize_schedule_heading
 from ingest.body_markdown import read_body, inline_text, comparison_text, strong_spans, is_weekday_matrix, link_targets
@@ -240,11 +241,20 @@ def _dates_and_times(text: str, *, known_years: frozenset = frozenset(), facilit
     text = re.sub(r'(?<![\d.:/])(?P<mer>오전|오후|午前|午後)?\s*(?P<a>\d{1,2})\s*(?P<sep>[~～〜–—-])\s*(?P<b>\d{1,2})\s*(?P<unit>[시時])(?!간|間)',
                   lambda m: f'{m["mer"] or ""}{m["a"]}{m["unit"]}{m["sep"]}{m["mer"] or ""}{m["b"]}{m["unit"]}', text)
     text = text.translate(str.maketrans({"年": "년", "月": "월", "日": "일", "時": "시", "分": "분"}))
+    # English weekday suffixes qualify a month/day, never a year.
+    weekdays = ('MON', 'TUE', 'WED', 'THU', 'FRI', 'SAT', 'SUN')
+    def english_weekday(m):
+        if not m['year'] and len(known_years) != 1:
+            raise ValidationError('date_year', 'ambiguous')
+        return (m['year'] or '') + m['day'] + '(' + _DAYS[weekdays.index(m['weekday'].upper())] + ')'
+    text = re.sub(r'(?<![\w./-])(?P<year>\d{4}\.\s*)?(?P<day>\d{1,2}\.\s*\d{1,2})\.\s*'
+                  r'(?P<weekday>MON|TUE|WED|THU|FRI|SAT|SUN)\b', english_weekday, text, flags=re.I)
     pattern = (r"(?P<iso>\d{4}-\d{2}-\d{2})|"
                r"(?<![\w./-])(?P<dot_year>\d{4})\s*[./]\s*(?P<dot_month>\d{1,2})\s*[./]\s*"
                r"(?P<dot_day>\d{1,2})(?![\d]|\.\d)|"
                r"(?<![\w./-])(?P<short_year>['’]\d{2})\s*\.\s*(?P<short_month>\d{1,2})\s*\.\s*(?P<short_day>\d{1,2})(?!\d|\.\d)|"
                r"(?<![\w.-])(?P<brief_month>\d{1,2})\s*\.\s*(?P<brief_day>\d{1,2})\.?(?=\s*[（(]\s*[월화수목금토일月火水木金土日])|"
+               r"(?<=[(（])(?P<paren_month>\d{1,2})\.(?P<paren_day>\d{1,2})\.(?=[)）])|"
                r"(?:(?P<year>\d{4})\s*년\s*)?(?P<month>\d{1,2})\s*월\s*(?P<day>\d{1,2})\s*일|"
                r"(?:⟦(?P<end_day>[0-6])⟧)?(?P<colon_hour>\d{1,2}):(?P<colon_minute>\d{2})(?::(?P<colon_second>\d{2}))?|"
                r"(?P<meridiem>오전|오후|午前|午後)?\s*(?P<hour>\d{1,2})\s*시(?!간|間)(?:\s*(?P<minute>\d{1,2})\s*분)?(?:\s*(?P<second>\d{1,2})\s*[초秒])?")
@@ -266,6 +276,8 @@ def _dates_and_times(text: str, *, known_years: frozenset = frozenset(), facilit
                 raise ValidationError('date_year', 'ambiguous')
             year = next(iter(candidates))
             values.append(('date', year, int(match['short_month']), int(match['short_day'])))
+        elif match['paren_month']:
+            values.append(('date', year, int(match['paren_month']), int(match['paren_day'])))
         elif match['brief_month']:
             values.append(('date', year, int(match['brief_month']), int(match['brief_day'])))
         elif match["month"]:
@@ -370,9 +382,11 @@ def _validate_field(korean: str, japanese: str, *, known_years: frozenset = froz
             target = _entry(ja, ja_label)
             actual = _dates_and_times(target, known_years=known_years) if target is not None else []
             with _advisory(report, field=field):
-                if actual != expected:
-                    raise ValidationError('period_date_time', 'missing' if not actual else 'mismatch',
+                if actual != expected and not _same_single_schedule(expected, actual, source, target or ""):
+                    error = ValidationError('period_date_time', 'missing' if not actual else 'mismatch',
                                           location={'period_role': role}, expected=expected, actual=actual)
+                    add_schedule_excerpts(error, source, target or '')
+                    raise error
     for ko_label, ja_label in _FEE_ROLES:
         source = _entry(ko, ko_label)
         if source is not None:
@@ -453,7 +467,60 @@ def _explicit_source_cell(text: str) -> str:
     return re.sub(r'(\d[\d,]*)\s*(?:people\b|хүн\b|人)', r'\1명', text)
 
 
+def _single_schedule_role(text, day, *, operating_range=False):
+    """Accept just a dated, single-role statement; leave other prose to strict checks."""
+    date = r'(?:\d{4}\s*[년年]\s*)?\d{1,2}\s*[월月]\s*\d{1,2}\s*[일日]|\(\d{1,2}\.\d{1,2}\.?\)|\d{4}-\d{2}-\d{2}'
+    clock = r'\d{1,2}:\d{2}'
+    rest = re.sub(date, ' ', text)
+    if operating_range:
+        interval = clock + r'\s*[~～〜–—-]\s*(?P<tomorrow>다음\s*날|익일|翌日)?\s*' + clock
+        match = re.search(interval, rest)
+        if not match:
+            return None
+        next_day = bool(match['tomorrow'])
+        rest = rest[:match.start()] + ' ' + rest[match.end():]
+    else:
+        rest = re.sub(clock, ' ', rest)
+    # A holiday name can qualify the printed date, provided the two agree.
+    fixed_dates = {(12,24): r'성탄전야|クリスマス(?:・)?イブ',
+                   (12,25): r'성탄절|크리스마스|クリスマス',
+                   (12,31): r'송년제야|大晦日', (1,1): r'신정|元日'}
+    if alias := fixed_dates.get(day[-2:]):
+        rest = re.sub(alias, ' ', rest)
+    rest = re.sub(r'[\s:：,、.。()（）]|에는|은|는|에|には|は|に', '', rest)
+    roles = {'개장':'open','開場':'open','개장합니다':'open','開場します':'open',
+             '개막':'opening','開幕':'opening','시작':'start','開始':'start',
+             '폐장':'close','閉場':'close','종료':'end','終了':'end'}
+    if operating_range:
+        if rest in {'운영시간', '영업시간', '営業時間', '運営時間', '運用時間'}:
+            return ('operating_range', next_day)
+        return None
+    return roles.get(rest)
+
+
+def _same_single_schedule(expected, actual, ko, ja):
+    # Move only the date around an intact clock or ordered operating range.
+    dates = [value for value in expected if value[0] == 'date']
+    clocks = [value for value in expected if value[0] == 'time']
+    if len(dates) != 1 or len(clocks) not in (1, 2):
+        return False
+    orders = (dates + clocks, clocks + dates)
+    if expected not in orders or actual not in orders or expected == actual:
+        return False
+    is_range = len(clocks) == 2
+    role = _single_schedule_role(ko, dates[0], operating_range=is_range)
+    return role is not None and role == _single_schedule_role(ja, dates[0], operating_range=is_range)
+
+
 def _validate_cell(korean: str, japanese: str, *, known_years: frozenset = frozenset()) -> None:
+    try:
+        _compare_cell(korean, japanese, known_years=known_years)
+    except ValidationError as error:
+        add_schedule_excerpts(error, inline_text(korean), inline_text(japanese))
+        raise
+
+
+def _compare_cell(korean: str, japanese: str, *, known_years: frozenset) -> None:
     _validate_links(korean, japanese)
     raw_ko, raw_ja = inline_text(korean), inline_text(japanese)
     # Check opaque URLs before NFKC/source notation normalization.
@@ -469,7 +536,7 @@ def _validate_cell(korean: str, japanese: str, *, known_years: frozenset = froze
     # Within one cell/item a date or time cannot be recovered from another row.
     expected = _dates_and_times(_normal(ko), known_years=known_years)
     actual = _dates_and_times(_normal(ja), known_years=known_years)
-    if expected != actual:
+    if expected != actual and not _same_single_schedule(expected, actual, ko, ja):
         mismatch = next((i for i, pair in enumerate(zip(expected, actual)) if pair[0] != pair[1]),
                         min(len(expected), len(actual)))
         expected_value = expected[mismatch] if mismatch < len(expected) else None

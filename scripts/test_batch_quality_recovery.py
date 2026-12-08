@@ -69,6 +69,53 @@ class BatchQualityTests(unittest.TestCase):
         self.assertNotIn('koDate',d)
         self.assertEqual(d['koLabel'],'공연')
 
+    def test_mapo_weekday_and_scope(self):
+        ko = '09.10.THU 19:30'
+        ja = '2026年9月10日（木）19:30'
+        _validate_cell(ko, ja, known_years={2026})
+        _validate_cell('2026.9.10.THU 19:30', ja)
+        for target in (ja.replace('10日（木）','11日（金）'),ja.replace('木','金'),ja.replace('19:30','20:30')):
+            with self.subTest(target=target), self.assertRaises(ValidationError):
+                _validate_cell(ko,target,known_years={2026})
+        def table(cell):
+            return '2026-09-01\n\n| 일시 | A |\n|---|---|\n| '+cell+' | A |'
+        validate_translation_fidelity('공연',table(ko),'公演',table(ja).replace('일시','日時'))
+        for years in (set(),{2025,2026}):
+            with self.assertRaises(ValidationError):
+                _validate_cell(ko,ja,known_years=years)
+
+    def test_scoped_date_clock_order(self):
+        ko = '10:00 개장, 성탄전야(12.24.)'
+        ja = '12月24日は10:00開場'
+        _validate_cell(ko, ja)
+        for target in (ja.replace('10:00','11:00'),ja.replace('24日','25日'),ja.replace('開場','閉場')):
+            with self.subTest(target=target), self.assertRaises(ValidationError):
+                _validate_cell(ko,target)
+        source = '12월 24일 운영 시간 10:00~다음 날 00:30'
+        target = '営業時間 10:00〜翌日00:30（12月24日）'
+        _validate_cell(source, target)
+        for changed in (target.replace('翌日', ''), target.replace('00:30', '00:35'),
+                        target.replace('10:00〜翌日00:30', '00:30〜翌日10:00')):
+            with self.subTest(changed=changed), self.assertRaises(ValidationError):
+                _validate_cell(source, changed)
+        for left,right in (('12월 24일 10:00, 12월 25일 11:00','12月24日11:00、12月25日10:00'),
+                           ('평일 10:00, 12월 24일 11:00','12月24日10:00、平日11:00'),
+                           ('10:00 공연 A, 12월 24일 공연 B','12月24日 公演A、10:00 公演B')):
+            with self.assertRaises(ValidationError):
+                _validate_cell(left,right)
+
+    def test_dance_evidence_and_safe_missing_side(self):
+        ko, ja = '개막공연', '開幕公演 2026年12月7日'
+        with self.assertRaises(ValidationError) as err:
+            _validate_cell(ko,ja)
+        detail=safe_detail('translation','ai_schema_error',err.exception.diagnostic)
+        self.assertEqual((detail['koExcerpt'],detail['jaExcerpt']),(ko,ja))
+        _validate_cell('2026.12. 7.(월) 19:00','2026年12月7日（月）19:00')
+        with self.assertRaises(ValidationError) as protected:
+            _validate_cell('개막공연 token=secret',ja)
+        self.assertNotIn('koExcerpt',safe_detail('translation','ai_schema_error',protected.exception.diagnostic))
+        self.assertNotIn('jaExcerpt',safe_detail('translation','ai_schema_error',{'rule':'cell_date_time','jaExcerpt':'010-1234-5678'}))
+
     def test_dance_festival_diagnostics(self):
         from ingest.region_ja_glossary import validate_japanese_output
         from ingest.ai_claude import validate_translation_payload

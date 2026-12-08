@@ -1,0 +1,27 @@
+{
+  "rules": [
+    "cell_date_time",
+    "period_date_time",
+    "calendar_date",
+    "calendar_weekday",
+    "clock",
+    "date_year",
+    "dated_schedule_clock",
+    "translation_language",
+    "translation_currency",
+    "fee_amount",
+    "quantity",
+    "official_link",
+    "session_number",
+    "participation_constraint",
+    "opaque_numeric_identifier",
+    "per_session",
+    "per_person",
+    "duration_minutes",
+    "session_allocation",
+    "table_role_label",
+    "weekday_cell",
+    "weekday_label"
+  ],
+  "tokens": "クリスマスイブ|プログラム|開幕公演|개막공연|성탄전야|프로그램|FRI|MON|SAT|SUN|THU|TUE|WED|します|금요일|목요일|수요일|월요일|일요일|입니다|토요일|합니다|화요일|から|です|まで|会場|体験|入場|公演|午前|午後|平日|日時|日程|時間|曜日|毎日|終了|翌日|観覧|週末|運営|閉場|閉幕|開場|開始|開幕|개막|개장|공연|관람|까지|다음|매일|부터|시간|시작|오전|오후|운영|익일|일시|일정|입장|장소|종료|주말|체험|평일|폐막|폐장|행사|に|は|分|土|年|日|時|月|木|水|火|金|금|날|년|는|목|분|수|시|에|월|은|일|토|화|[0-9]{4} ?[년年] ?[0-9]{1,2} ?[월月] ?[0-9]{1,2} ?[일日]|[0-9]{1,2} ?[월月] ?[0-9]{1,2} ?[일日]|[0-9]{4}[./-] ?[0-9]{1,2}[./-] ?[0-9]{1,2}|[0-9]{1,2}[./][0-9]{1,2}|[0-9]{1,2}:[0-9]{2}|[0-9]{1,2}[시時]([0-9]{1,2}[분分])?|[ .,:/()（）~〜～·、–-]"
+}

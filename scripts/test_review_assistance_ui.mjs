@@ -44,7 +44,8 @@ const deps={authorize:async()=>({userId:'synthetic-admin'}),client:()=>rpc,store
 const catalog=JSON.parse(await readFile(path.join(root,'app/lib/pc-worker/sources.json')));
 const instance='22000000-0000-4000-8000-000000000002';
 const css=(await require('postcss')([require('@tailwindcss/postcss')({base:root})]).process(await readFile(path.join(root,'app/globals.css'),'utf8'),{from:path.join(root,'app/globals.css')})).css;
-const origin='http://127.0.0.1:4432';
+const schedulePreview=process.argv.includes('--schedule-preview');
+const origin=schedulePreview?'http://127.0.0.1:4512':'http://127.0.0.1:4432';
 async function respond(u,method,body){
  const url=new URL(u,origin),p=url.pathname;
  const req=new Request(url,{method,headers:{origin,'Content-Type':'application/json'},...(method==='POST'?{body}:{})});
@@ -73,15 +74,17 @@ async function respond(u,method,body){
  return json({busy:false,run});}
  return json({code:'not_found'},{status:404});
 }
-if(process.argv.includes('--preview')){
+if(process.argv.includes('--preview')||schedulePreview){
+ const historical=schedulePreview?historicalFixture(true):null;
  const server=createServer(async(req,res)=>{
  try{const parts=[];for await(const part of req)parts.push(part);
- const result=await respond(req.url,req.method,Buffer.concat(parts).toString());
+ const body=Buffer.concat(parts).toString();
+ const result=historical?.reply(new URL(req.url,origin),req.method,body)??await respond(req.url,req.method,body);
  res.setHeader('Content-Security-Policy',"default-src 'self'; connect-src 'self'; style-src 'self' 'unsafe-inline'; img-src 'self' data:; frame-ancestors 'none'");
  res.writeHead(result.status,Object.fromEntries(result.headers)).end(Buffer.from(await result.arrayBuffer()));
  }catch(e){console.error(e);res.writeHead(500).end();}
  });
- await new Promise(resolve=>server.listen(4432,'127.0.0.1',resolve));console.log(origin);
+ await new Promise(resolve=>server.listen(Number(new URL(origin).port),'127.0.0.1',resolve));console.log(origin);
  }else{
  const {factPlan,applyFactOffers}=await import('../app/lib/review/assistance-facts.ts');
  const {AdminAccessError}=await import('../app/lib/auth/admin-policy.ts');
@@ -220,7 +223,7 @@ if(process.argv.includes('--preview')){
 }
 
 // A legacy worker returned counts and failure IDs but no frozen job IDs.
-async function checkHistoricalBatch(browser,width){
+function historicalFixture(reconciled=false){
  const uid=n=>'22000000-0000-4000-8000-'+String(n).padStart(12,'0');
  const failed=[0,3,5];
  const rows=Array.from({length:11},(_,i)=>({job:uid(i),item:uid(100+i),
@@ -231,29 +234,43 @@ async function checkHistoricalBatch(browser,width){
    counts:{selected:11,processed_items:9,completed:6,failed:3,unprocessed:2},sourceResults:[],
    failures:failed.map(i=>({sequence:i+1,source:'seoul_culture_portal',sourceItemId:rows[i].item,
      terminationConfirmed:true,flow:'continued',stopStage:null,detail:{code:'ai_schema_error',stage:'translation',rule:'unknown',reason:'unknown'}}))};
- const page=await browser.newPage({viewport:{width,height:820}});page.setDefaultTimeout(6000);
+ Object.assign(old.failures[0].detail,{rule:'cell_date_time',reason:'added',location:{field:'body',table:1,row:1,column:1},
+   koExcerpt:'개막공연',jaExcerpt:'開幕公演 2026年12月7日',expected:null,actual:['date',2026,12,7]});
  let claims=0,qualityState={started:true,result:null},authenticated=false;
  const portal=structuredClone(workshop);portal.source.name='seoul_culture_portal';portal.content.titleKo='합성 삼청각';
+ if(reconciled)qualityState={started:true,result:null,legacyRecovery:true,retryAllowed:true};
+ return {
+   get claims(){return claims;},
+   confirmRetirement(){qualityState={started:true,result:null,legacyRecovery:true,retryAllowed:true};},
+   reply(url,method,body){
+     if(url.pathname==='/fixture-pc/status')return json({busy:false,run:old});
+     if(url.pathname==='/api/admin/ai-queue')return json({mode:'database',items:[],observed:[],hasMore:false,offset:0,waitingTotal:2,checkedAt:'2026-12-08T02:00:00Z'});
+     if(url.pathname==='/api/admin/review-assistance'&&method==='POST'){
+       const input=JSON.parse(body);
+       if(input.kind==='batch_status')return json(rows);
+       assert.equal(input.kind,'quality_retry');assert.equal(input.id,workshop.id);
+       if(!qualityState.retryAllowed)return json({code:'conflict'},{status:409});
+       authenticated=true;return json({run:input.run});
+     }
+     if(url.pathname==='/api/admin/review-assistance'&&url.searchParams.get('kind')==='quality')return json(qualityState);
+     if(url.pathname==='/api/admin/review/candidates/'+portal.id)return json({mode:'database',item:portal});
+     if(url.pathname==='/fixture-pc/run'){
+       assert.ok(authenticated);assert.equal(grant.command.kind,'quality_retry');claims++;
+       qualityState={started:true,result:[]};
+       return json({busy:false,run:{requestId:grant.requestId,command:grant.command,state:'completed',code:'completed',counts:{completed:1}}});
+     }
+     return null;
+   }
+ };
+}
+
+async function checkHistoricalBatch(browser,width){
+ const fixture=historicalFixture(),page=await browser.newPage({viewport:{width,height:820}});
+ page.setDefaultTimeout(6000);
  await page.route('**/*',async route=>{
    const req=route.request(),url=new URL(req.url());
    if(url.origin!==origin)return route.abort();
-   const body=req.postDataJSON?.bind(req);
-   if(url.pathname==='/fixture-pc/status')return route.fulfill({json:{busy:false,run:old}});
-   if(url.pathname==='/api/admin/ai-queue')return route.fulfill({json:{mode:'database',items:[],observed:[],hasMore:false,offset:0,waitingTotal:2,checkedAt:'2026-12-08T02:00:00Z'}});
-   if(url.pathname==='/api/admin/review-assistance'&&req.method()==='POST'){
-     const input=body();
-     if(input.kind==='batch_status')return route.fulfill({json:rows});
-     assert.equal(input.kind,'quality_retry');assert.equal(input.id,workshop.id);authenticated=true;
-     return route.fulfill({json:{run:input.run}});
-   }
-   if(url.pathname==='/api/admin/review-assistance'&&url.searchParams.get('kind')==='quality')return route.fulfill({json:qualityState});
-   if(url.pathname==='/api/admin/review/candidates/'+portal.id)return route.fulfill({json:{mode:'database',item:portal}});
-   if(url.pathname==='/fixture-pc/run'){
-     assert.ok(authenticated);assert.equal(grant.command.kind,'quality_retry');claims++;
-     qualityState={started:true,result:[]};
-     return route.fulfill({json:{busy:false,run:{requestId:grant.requestId,command:grant.command,state:'completed',code:'completed',counts:{completed:1}}}});
-   }
-   const reply=await respond(req.url(),req.method(),req.postData());
+   const reply=fixture.reply(url,req.method(),req.postData())??await respond(req.url(),req.method(),req.postData());
    return route.fulfill({status:reply.status,body:Buffer.from(await reply.arrayBuffer()),headers:Object.fromEntries(reply.headers)}).catch(()=>{});
  });
  try{
@@ -264,15 +281,19 @@ async function checkHistoricalBatch(browser,width){
    await page.getByText(/합성 한강 · 현재 대기 목록 대조/).waitFor();
    const evidence=page.locator('summary').filter({hasText:'합성 축제 3 · 번역 실패 근거'});
    await evidence.click();await evidence.locator('..').getByText(/당시 세부 사유 미기록/).waitFor();
+   const changed=page.locator('summary').filter({hasText:'합성 축제 0 · 번역 실패 근거'});
+   await changed.click();
+   await changed.locator('..').getByText('한국어 구절 · 개막공연',{exact:true}).waitFor();
+   await changed.locator('..').getByText('일본어 구절 · 開幕公演 2026年12月7日',{exact:true}).waitFor();
    await button('저장된 후보 열기').click();
    await page.getByText('검수 시작 기록이 있고 완료 결과가 없습니다. 최신 기록을 확인하세요.').waitFor();
    assert.equal(await button('품질 검수만 다시 실행').count(),0);
-   assert.equal(claims,0);
-   qualityState={started:true,result:null,qualityFailure:'invalid_review',retryAllowed:true};
+   assert.equal(fixture.claims,0);
+   fixture.confirmRetirement();
    await button('검수 결과 다시 확인').click();
-   await button('품질 검수만 다시 실행').evaluate(b=>{b.click();b.click();});
+   await button('품질 검수 1회 다시 요청').evaluate(b=>{b.click();b.click();});
    await page.getByText('이 버전에서 추가로 제안된 문구가 없습니다.').waitFor();
-   assert.equal(claims,1);
+   assert.equal(fixture.claims,1);
    console.log('PASS '+width+'px legacy 6/5/1 + 3 + 2, read-only open, exact portal candidate, unknown blocks replay, quality-only double click dispatched once');
  }finally{await page.close();}
 }

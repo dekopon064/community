@@ -1,9 +1,16 @@
 import labels from './failure-labels.json' with {type:'json'};
 
+import excerptPolicy from './schedule-excerpt.json' with {type:'json'};
+const excerptToken = new RegExp('(?:'+excerptPolicy.tokens+')','gu');
+function validExcerpt(text:unknown):text is string {
+  return typeof text==='string' && text.length>0 && text.length<=64
+    && !/\d{5}|\d{2,4}[- ]\d{3,4}[- ]\d{4}/.test(text)
+    && /[\p{L}\d]/u.test(text) && text.replace(excerptToken,'')==='';
+}
 type Value = null | boolean | number | string | Value[];
 export type FailureDetail = {
   stage:keyof typeof labels.stage; code:string; rule:keyof typeof labels.rule; reason:keyof typeof labels.reason;
-  koDate?:string;jaDate?:string;koLabel?:string;jaLabel?:string;location?:Record<string,string|number>; expected?:Value; actual?:Value;
+  koExcerpt?:string;jaExcerpt?:string;koDate?:string;jaDate?:string;koLabel?:string;jaLabel?:string;location?:Record<string,string|number>; expected?:Value; actual?:Value;
 };
 const atoms = new Set('date time people families age count minimum maximum under over approximately'.split(' '));
 const codes = new Set('unknown ai_schema_error ai_or_enqueue_failed ai_refusal ai_unexpected_thinking ai_timeout ai_network ai_call_budget ai_sampling_forbidden ai_cost_bound_breach ai_blocked_cost_cap ai_http_400 ai_http_401 ai_http_403 ai_http_404 ai_http_429 ai_http_4xx ai_http_5xx'.split(' '));
@@ -18,8 +25,11 @@ export function failureDetail(raw:unknown):FailureDetail {
   const d=raw as FailureDetail;
   if(!d || typeof d!=='object' || !Object.hasOwn(labels.stage,d.stage) || !codes.has(d.code)
     || !Object.hasOwn(labels.rule,d.rule) || !Object.hasOwn(labels.reason,d.reason)
-    || Object.keys(d).some(k=>!['stage','code','rule','reason','location','expected','actual','koDate','jaDate','koLabel','jaLabel'].includes(k))
+    || Object.keys(d).some(k=>!['stage','code','rule','reason','location','expected','actual','koExcerpt','jaExcerpt','koDate','jaDate','koLabel','jaLabel'].includes(k))
     || 'expected' in d && !validValue(d.expected) || 'actual' in d && !validValue(d.actual)) throw Error('invalid_failure_detail');
+  for(const key of ['koExcerpt','jaExcerpt'] as const){
+    if(key in d && (!excerptPolicy.rules.includes(d.rule)||!validExcerpt(d[key]))) throw Error('invalid_schedule_excerpt');
+  }
   for(const label of [d.koLabel,d.jaLabel]){
     if(label!==undefined&&(d.rule!=='cell_date_time'||!['공연','프로그램','일시','장소','일정','전시','개막','폐막','公演','プログラム','日時','会場','日程','展示','開幕','閉幕'].includes(label)))throw Error('invalid_cell_label');
   }
@@ -53,8 +63,16 @@ export function displayComparison(v:Value|undefined,rule:string):string {
 export function failureLines(d:FailureDetail):string[] {
   const position=Object.entries(d.location??{}).map(([k,v])=>typeof v==='number'?v+coords[k]:fieldNames[v]).join(' · ');
   const common:Record<string,string>={ai_http_401:'Pro 인증 실패',ai_http_403:'Pro 접근 권한 부족',ai_http_429:'사용량 또는 호출 한도',ai_timeout:'AI 응답 시간 초과',ai_network:'AI 연결 결과 불명',ai_call_budget:'호출 상한 도달',ai_blocked_cost_cap:'비용 상한 도달',ai_http_5xx:'AI 서비스 장애'};
-  const lines=[labels.stage[d.stage]+' · '+labels.rule[d.rule],(common[d.code]??labels.reason[d.reason])+' ('+d.code+')'];
+  const reason=(common[d.code]??labels.reason[d.reason])+' ('+d.code+')';
+  const lines=[labels.stage[d.stage]+' · '+labels.rule[d.rule]];
+  if(!d.koExcerpt&&!d.jaExcerpt)lines.push(reason);
   if(position)lines.push(position);
+  if(excerptPolicy.rules.includes(d.rule)){
+    if(d.koExcerpt||d.jaExcerpt){
+      lines.push('한국어 구절 · '+(d.koExcerpt??'확보된 구절 없음'),'일본어 구절 · '+(d.jaExcerpt??'확보된 구절 없음'));
+      lines.push(reason);
+    }else lines.push('비교 구절 미기록');
+  }
   if(d.koDate||d.jaDate||d.koLabel||d.jaLabel){
     const cell=(label:string|undefined,date:string|undefined,v:Value|undefined)=>
       [label,date??(v==null?'해당 날짜 없음':displayComparison(v,d.rule))].filter(Boolean).join(' · ');

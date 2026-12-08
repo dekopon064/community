@@ -44,6 +44,42 @@ def verify(name):
             insert into seoul_ai_no_retry_attempts values('{job}',{when},'r','{{"facts":{{}}}}',{when},null);
             select public.assistance_quality_claim('{candidate}','{uid(400+i)}','r','{{}}');""")
             if i!=8:assert sql(f"select public.assistance_finish('quality','{candidate}','v','{uid(400+i)}','[]')")=='t'
+    def make_open(n):
+        sql(f"""set search_path=machimoa_review,public;
+        insert into curation_candidates(id) values('{uid(n)}');
+        insert into fixture(id,candidate) values('{uid(n)}','{{"version":"v","revision":"r","status":"pending","content":{{}}}}');
+        insert into review_classification_candidates values('{uid(n)}','{uid(n+4000)}','2026-12-08 01:38:00+00');
+        insert into seoul_ai_no_retry_attempts values('{uid(n+4000)}','2026-12-08 01:38:00+00','r','{{}}',now(),null);
+        select public.assistance_quality_claim('{uid(n)}','{uid(n+1000)}','r','{{}}');""")
+    for n in (700,701,702):make_open(n)
+    sql(next(M.glob('*_schedule_excerpt_quality_reconciliation.sql')).read_text(encoding='utf-8'))
+    def attest(n):
+        return sql(f"select machimoa_review.confirm_stopped_quality_run('{uid(n)}','v','{uid(n+1000)}','fixture/worker-exit-001')")
+    def prepare(n,run):
+        return sql(f"select public.assistance_quality_prepare('{uid(n)}','v','{uid(run)}')")
+    def take(run):
+        return sql(f"select public.assistance_quality_take('{uid(run)}')")
+    def finish(n,run):
+        return sql(f"select public.assistance_finish('quality','{uid(n)}','v','{uid(run)}','[]')")
+    assert prepare(700,2700)=='f' and attest(700)=='t' and attest(700)=='f'
+    assert prepare(700,2700)=='t' and prepare(700,2701)=='t'
+    from concurrent.futures import ThreadPoolExecutor
+    with ThreadPoolExecutor(2) as pool:
+        attempts=list(pool.map(take,(2700,2701)))
+    assert sum(bool(x) for x in attempts)==1
+    winner=2700+next(i for i,x in enumerate(attempts) if x)
+    assert json.loads(next(x for x in attempts if x))['id']==uid(700)
+    assert take(winner)=='' and prepare(700,2702)=='f' and finish(700,1700)=='f'
+    assert finish(700,winner)=='t' and prepare(700,2703)=='f'
+    assert sql(f"select original_run||'/'||recovered_by_run from machimoa_review.legacy_quality_recovery where item='{uid(700)}'")==uid(1700)+'/'+uid(winner)
+    assert attest(701)=='t' and prepare(701,2800)=='t' and finish(701,1701)=='t' and take(2800)==''
+    assert attest(702)=='t' and prepare(702,2801)=='t'
+    sql(f"""update public.fixture set candidate=jsonb_set(candidate,'{{version}}','"edit"') where id='{uid(702)}'""")
+    assert take(2801)==''
+    make_open(703)
+    assert attest(703)=='f' and prepare(703,2802)=='f'
+    assert sql("select has_function_privilege('service_role','machimoa_review.confirm_stopped_quality_run(uuid,text,uuid,text)','EXECUTE')")=='f'
+    print('PASS verified retirement, competing requests, lost response, stale completion, late result, edited and current ambiguous cases')
     for jobs in ('null',"array["+",".join("'"+s+"'" for s in ids)+"]::uuid[]"):
         rows=json.loads(sql(f"select public.assistance_batch_status({jobs},'{uid(100)}',1,9,2)"))
         assert [r['job'] for r in rows]==ids
@@ -61,11 +97,18 @@ def verify(name):
     sql(f"""update public.fixture set candidate=jsonb_set(candidate,'{{version}}','"edit"') where id='{c}'""")
     assert sql(f"select public.assistance_finish('quality','{c}','v','{uid(500)}','[]')")=='f'
     assert json.loads(sql(f"select public.assistance_batch_status(array['{ids[8]}']::uuid[],null,0,1,0)"))[0]['quality']=='unknown'
-    assert sql("select count(*) from machimoa_review.curation_candidates")=='6'
+    assert sql("select count(*) from machimoa_review.curation_candidates")=='10'
     good='{"stage":"translation","rule":"cell_date_time","reason":"added","code":"ai_schema_error","koLabel":"공연","jaDate":"2026年6月4日"}'
     assert sql(f"select machimoa_review.valid_program_failure_detail('{good}'::jsonb)")=='t'
     assert sql(f"select machimoa_review.valid_program_failure_detail('{good.replace('공연','arbitrary raw text')}'::jsonb)")=='f'
     assert sql("select has_function_privilege('authenticated','public.assistance_quality_take(uuid)','EXECUTE')")=='f'
+    quote=json.loads(good)
+    quote.update(koExcerpt='개막공연',jaExcerpt='開幕公演 2026年12月7日')
+    def valid(detail):
+        return sql("select machimoa_review.valid_program_failure_detail('"+json.dumps(detail,ensure_ascii=False)+"'::jsonb)")
+    assert valid(quote)=='t'
+    for unsafe in ('token-secret','010-1234-5678','공연'*33):
+        assert valid({**quote,'koExcerpt':unsafe})=='f'
     print('PASS exact and legacy 6/5/1, 3 failed, 2 queued; unknown, competing claims, lost response, stale edit and permissions')
 
 

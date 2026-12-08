@@ -118,6 +118,7 @@ def regions_in_text(text: str) -> tuple[RegionEntry, ...]:
 
 
 def validate_japanese_output(title_ja: str, content_ja: str, korean_source: str) -> None:
+    from ingest.schedule_excerpt import add_schedule_excerpts
     if not isinstance(title_ja, str) or not title_ja.strip():
         raise ValidationError('required_text_field', 'missing_or_invalid', location={'field': 'title_ja'})
     if not isinstance(content_ja, str) or not content_ja.strip():
@@ -127,15 +128,20 @@ def validate_japanese_output(title_ja: str, content_ja: str, korean_source: str)
     combined = f"{title_ja}\n{content_ja}"
     for field, prose in (('title_ja', title_ja), ('content_ja', japanese_prose)):
         if match := _HANGUL_RE.search(prose):
-            raise ValidationError('translation_language', 'untranslated_hangul',
+            error = ValidationError('translation_language', 'untranslated_hangul',
                                   location={'field': field, 'line': prose.count('\n', 0, match.start()) + 1})
+            # A Japanese line has no proven positional Korean counterpart.
+            add_schedule_excerpts(error, '', prose[prose.rfind('\n',0,match.start())+1:].split('\n',1)[0])
+            raise error
     if missing:
         raise ValidationError('navigation_literal', 'missing_or_mismatched',
                               location={'field': 'content_ja'}, expected=len(missing), actual=0)
     for field, text in (('title', title_ja), ('body', content_ja)):
         if match := yen_match(text):
-            raise ValidationError('translation_currency', 'unexpected_yen',
+            error = ValidationError('translation_currency', 'unexpected_yen',
                                   location={'field': field, 'line': text.count('\n', 0, match.start()) + 1})
+            add_schedule_excerpts(error, '', text[text.rfind('\n',0,match.start())+1:].split('\n',1)[0])
+            raise error
     for entry in regions_in_text(source_prose):
         if entry.ja not in combined:
             raise ValidationError('region_glossary', 'missing')
