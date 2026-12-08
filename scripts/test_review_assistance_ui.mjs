@@ -4,7 +4,7 @@ import {execFileSync} from 'node:child_process';
 import {readFile} from 'node:fs/promises';
 import {createServer} from 'node:http';
 import path from 'node:path';
-import {checkManualRetry} from './fixtures/manual-translation-retry-ui.mjs';
+import {checkManualRetry,checkMixedRetry,mixedRetryFixture} from './fixtures/manual-translation-retry-ui.mjs';
 import {bundle,require,root} from './fixtures/review-workspace-bundle.mjs';
 import {sculptureFixture} from './fixtures/culture_portal/sculpture.mjs';
 const {assistanceRequest}=await import('../app/lib/review/assistance-handler.ts');
@@ -47,7 +47,8 @@ const catalog=JSON.parse(await readFile(path.join(root,'app/lib/pc-worker/source
 const instance='22000000-0000-4000-8000-000000000002';
 const css=(await require('postcss')([require('@tailwindcss/postcss')({base:root})]).process(await readFile(path.join(root,'app/globals.css'),'utf8'),{from:path.join(root,'app/globals.css')})).css;
 const schedulePreview=process.argv.includes('--schedule-preview');
-const origin=schedulePreview?'http://127.0.0.1:4512':'http://127.0.0.1:4432';
+const retryPreview=process.argv.includes('--retry-preview');
+const origin=retryPreview?'http://127.0.0.1:4526':schedulePreview?'http://127.0.0.1:4512':'http://127.0.0.1:4432';
 async function respond(u,method,body){
  const url=new URL(u,origin),p=url.pathname;
  const req=new Request(url,{method,headers:{origin,'Content-Type':'application/json'},...(method==='POST'?{body}:{})});
@@ -77,12 +78,13 @@ async function respond(u,method,body){
  return json({busy:false,run});}
  return json({code:'not_found'},{status:404});
 }
-if(process.argv.includes('--preview')||schedulePreview){
+if(process.argv.includes('--preview')||schedulePreview||retryPreview){
  const historical=schedulePreview?historicalFixture(true):null;
+ const retry=retryPreview?mixedRetryFixture(assistanceRequest):null;
  const server=createServer(async(req,res)=>{
  try{const parts=[];for await(const part of req)parts.push(part);
  const body=Buffer.concat(parts).toString();
- const result=historical?.reply(new URL(req.url,origin),req.method,body)??await respond(req.url,req.method,body);
+ const result=(await retry?.reply(new URL(req.url,origin),req.method,body))??historical?.reply(new URL(req.url,origin),req.method,body)??await respond(req.url,req.method,body);
  res.setHeader('Content-Security-Policy',"default-src 'self'; connect-src 'self'; style-src 'self' 'unsafe-inline'; img-src 'self' data:; frame-ancestors 'none'");
  res.writeHead(result.status,Object.fromEntries(result.headers)).end(Buffer.from(await result.arrayBuffer()));
  }catch(e){console.error(e);res.writeHead(500).end();}
@@ -221,7 +223,7 @@ if(process.argv.includes('--preview')||schedulePreview){
  assert.equal(await page.evaluate(()=>document.documentElement.scrollWidth<=innerWidth),true);
  assert.deepEqual(browserErrors,[]);await page.close();console.log('PASS '+width+'px: operator selection, single dispatch, source quote, draft only, sentence focus, stale edit, no overflow');
  }
- for(const width of [1280,360]){await checkHistoricalBatch(browser,width);for(const single of [false,true])await checkManualRetry({browser,width,origin,respond,assistanceRequest,single});}
+ for(const width of [1280,360]){await checkHistoricalBatch(browser,width);await checkMixedRetry({browser,width,origin,respond,assistanceRequest});for(const single of [false,true])await checkManualRetry({browser,width,origin,respond,assistanceRequest,single});}
  }finally{await browser.close();}
 }
 

@@ -2,7 +2,7 @@
 import { createContext,useContext,useEffect,useRef,useState } from 'react';
 import type { ReactNode } from 'react';
 import {BatchReviewStatus} from './BatchReviewStatus';
-import {TranslationRetryPanel} from './TranslationRetryPanel';
+import {TranslationRetryPanel, retryHistoryKey} from './TranslationRetryPanel';
 import {RunFailures} from './RunFailures';
 import {AdviceBatch} from './ReviewAssistance';
 import SuitabilityPanel from './SuitabilityPanel';
@@ -78,6 +78,24 @@ export default function PcWorkerPanel({disabled=false,showFactAdvice=false,revie
 }
 export function PcAiRunPanel({disabled=false,onReviewCandidates,onOpenCandidate,onFacts}:{disabled?:boolean;onReviewCandidates:()=>void;onOpenCandidate?:(id:string)=>void;onFacts?:(id:string,source:string)=>void}){
   const {view,runs,run}=useWorker();const [limit,setLimit]=useState<WorkerCommand['limit']>(1);
+  const [preparingRetry,setPreparingRetry]=useState(false);
+  const [retry,setRetry]=useState<{id:string;total?:number}|null>(null);
+  useEffect(()=>{
+    const timer=setTimeout(()=>{
+      const id=sessionStorage.getItem(retryHistoryKey);
+      if(id)setRetry({id});
+    },0);
+    return ()=>clearTimeout(timer);
+  },[]);
+  function selectRetry(id:string,total:number){
+    sessionStorage.setItem(retryHistoryKey,id);
+    setRetry({id,total});
+  }
+  function startOrdinary(){
+    sessionStorage.removeItem(retryHistoryKey);
+    setRetry(null);
+    run({source:'all',kind:'ai',limit});
+  }
   const awaiting = view.awaitingRun?.kind === 'ai';
   const staleRunning = runs.ai?.state === 'running' &&
     (view.connection === 'off' || view.run?.requestId !== runs.ai.requestId);
@@ -85,16 +103,20 @@ export function PcAiRunPanel({disabled=false,onReviewCandidates,onOpenCandidate,
   return <section aria-label="AI 실행" className="my-5 space-y-3 border-y border-info-rule py-4">
     <h3 className="font-semibold">AI 실행</h3>
     <div className="flex flex-wrap items-end gap-3"><label className="block text-sm font-semibold">AI 처리 건수<select className={fieldClass} value={limit} disabled={view.sending||view.busy} onChange={e=>setLimit(e.target.value==='all'?'all':Number(e.target.value))}>{[1,5,10,25].map(value=><option key={value} value={value}>{value}</option>)}<option value="all">전체</option></select></label>
-      <button type="button" className={primaryButton} disabled={locked(view,disabled)} onClick={()=>run({source:'all',kind:'ai',limit})}>AI 실행</button></div>
-    <TranslationRetryPanel enabled={!locked(view,disabled)} connected={view.connection==='ready'} disabled={disabled} run={runs.translation_retry} start={id=>run({source:'all',kind:'translation_retry',limit:'all'},id)} onCandidate={onOpenCandidate} onFacts={onFacts}/>
-    <AiRunProgress run={awaiting ? undefined : runs.ai} awaiting={awaiting} uncertain={uncertain}
-      disabled={disabled} onReviewCandidates={onReviewCandidates}/>
+      <button type="button" className={primaryButton} disabled={preparingRetry||locked(view,disabled)} onClick={startOrdinary}>AI 실행</button></div>
+    <TranslationRetryPanel enabled={!locked(view,disabled)} connected={view.connection==='ready'} disabled={disabled}
+      requestId={retry?.id} requestedCount={retry?.total} onRequest={selectRetry} onPreparing={setPreparingRetry}
+      run={runs.translation_retry} connectingRun={view.sending && view.awaitingRun?.kind==='translation_retry'} uncertain={view.unknown}
+      start={id=>run({source:'all',kind:'translation_retry',limit:'all'},id)} onCandidate={onOpenCandidate} onFacts={onFacts}>
+      <AiRunProgress run={awaiting ? undefined : runs.ai} awaiting={awaiting} uncertain={uncertain}
+        disabled={disabled} onReviewCandidates={onReviewCandidates}/>
+    </TranslationRetryPanel>
     <p className="max-w-3xl text-sm leading-6 text-info-muted">선택한 건수까지 처리합니다. 숫자 선택은 대기 목록 첫 25건에서, 전체는 시작 시 확인한 실행 가능한 항목을 고정해 25건씩 처리합니다. 실행 중 새 항목은 추가하지 않습니다. 건별 요약·번역은 각각 최대 1회, 비공개 후보를 저장한 뒤 품질 검수를 진행합니다.</p>
     <p className="text-sm leading-6 text-info-muted">개별 항목의 오류는 재시도 없이 실패로 저장한 뒤 다음 항목을 처리합니다. 개별 응답 불명은 보류 저장이 확인되면 다음 항목으로 넘어갑니다. 공통 장애나 처리·저장 결과를 확인할 수 없는 경우에는 전체 실행을 중단합니다.</p>
     {view.connection!=='ready'&&<p className="text-sm text-info-status">검토 관리 상단에서 PC를 먼저 연결해 주세요.</p>}
     {disabled&&<p className="text-sm text-info-status">편집·저장 중인 내용을 먼저 정리해 주세요.</p>}
-    {!awaiting&&runs.ai&&runs.ai.state!=='running'&&(runs.ai.counts.selected??0)>0&&<BatchReviewStatus key={runs.ai.requestId} run={runs.ai} onOpen={disabled?undefined:onOpenCandidate}/>}
-    {!awaiting&&<RunResult run={runs.ai} uncertain={uncertain}/>}
+    {!retry&&!awaiting&&runs.ai&&runs.ai.state!=='running'&&(runs.ai.counts.selected??0)>0&&<BatchReviewStatus key={runs.ai.requestId} run={runs.ai} onOpen={disabled?undefined:onOpenCandidate}/>}
+    {!retry&&!awaiting&&<RunResult run={runs.ai} uncertain={uncertain}/>}
   </section>;
 }
 function resultState(result:Pick<WorkerRun,"state"|"counts">){

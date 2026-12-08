@@ -1,3 +1,4 @@
+import type {ReactNode} from 'react';
 import type {WorkerRun} from '../../lib/pc-worker/contracts';
 
 type Props = {
@@ -23,7 +24,6 @@ export function AiRunProgress({run, awaiting, uncertain, disabled, onReviewCandi
   const finished = !unknown && (run?.state === 'completed' || run?.state === 'partial' ||
     (run?.state === 'failed' && total !== undefined && total > 0 && confirmed === total));
   const moving = running && (total === undefined || total === 1 && confirmed === 0);
-  const width = total ? `${Math.min(100, 100 * confirmed / total)}%` : undefined;
   let title = 'AI 처리 중단';
   if (unknown) title = run?.state === 'unknown' ? 'AI 처리 중단 · 결과 확인 필요' : '실행 상태 확인 필요';
   else if (running) title = total === undefined ? '실행 대상 확인 중' : 'AI 처리 중';
@@ -39,10 +39,21 @@ export function AiRunProgress({run, awaiting, uncertain, disabled, onReviewCandi
     !!counts?.state_unknown && `결과 불명 ${counts.state_unknown}건`,
     !running && !finished && run?.state !== 'running' && counts?.unprocessed !== undefined && `미처리 ${counts.unprocessed}건`,
   ].filter(Boolean).join(' · ');
+  return <AiProgressCard {...{title,total,confirmed,moving,tone,summary}}>
+    {unknown && run?.state !== 'unknown' && <p className="mt-2 text-sm text-info-body">PC 연결 영역에서 최신 실행 상태를 확인해 주세요.</p>}
+    {finished && created > 0 && <button type="button" disabled={disabled} onClick={onReviewCandidates}
+      className="mt-1 min-h-11 font-semibold text-ink underline underline-offset-4 disabled:opacity-50">AI 결과 후보 검토로 이동</button>}
+  </AiProgressCard>;
+}
+
+export function AiProgressCard({title,total,confirmed,moving,tone,summary,countLabel,children}:{
+  title:string;total?:number;confirmed:number;moving:boolean;tone:string;summary:string;countLabel?:string;children?:ReactNode;
+}){
+  const width = total ? `${Math.min(100, 100 * confirmed / total)}%` : undefined;
   return <div className="rounded-lg border border-info-rule bg-info-surface px-4 py-3">
     <div role="status" className="flex flex-wrap items-baseline justify-between gap-x-4 gap-y-1">
       <strong className={tone}>{title}</strong>
-      {total !== undefined && total > 0 && <span className="text-sm tabular-nums text-info-body">{confirmed} / {total}건 확정</span>}
+      {total !== undefined && total > 0 && <span className="text-sm tabular-nums text-info-body">{countLabel ?? `${confirmed} / ${total}건 확정`}</span>}
     </div>
     {(moving || width) && <div role="progressbar" aria-label="AI 항목 처리 진행률" aria-valuemin={0}
       aria-valuemax={total} aria-valuenow={moving ? undefined : confirmed}
@@ -52,8 +63,6 @@ export function AiRunProgress({run, awaiting, uncertain, disabled, onReviewCandi
         style={moving ? undefined : {width}}/>
     </div>}
     {summary && <p className="mt-2 text-sm text-info-body">{summary}</p>}
-    {unknown && run?.state !== 'unknown' && <p className="mt-2 text-sm text-info-body">PC 연결 영역에서 최신 실행 상태를 확인해 주세요.</p>}
-    {finished && created > 0 && <button type="button" disabled={disabled} onClick={onReviewCandidates}
-      className="mt-1 min-h-11 font-semibold text-ink underline underline-offset-4 disabled:opacity-50">AI 결과 후보 검토로 이동</button>}
+    {children}
   </div>;
 }
