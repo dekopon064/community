@@ -333,10 +333,32 @@ def _split_schedule(text):
     return None, None
 
 
+# A schedule qualifier describes the clock, not its owner. Strip only the
+# trailing qualifier; direction, activity, room and other modifiers stay.
+_OPERATING_SUFFIX_KO = re.compile(r'\s+(?:운영|영업|이용)(?:\s*시간)?$')
+_OPERATING_SUFFIX_JA = re.compile(r'(?:の)?(?:営業|運営|利用)(?:時間)?$')
+_FACILITY_NAMES = {'스케이트장': 'スケートリンク', '수영장': 'プール', '도서관': '図書館'}
+
+
+def _has_schedule_owner(name):
+    if not name:
+        return False
+    if _scope_label(name) or name in _FACILITY_NAMES or name in _FACILITY_NAMES.values():
+        return True
+    suffix = _OPERATING_SUFFIX_KO.search(name) or _OPERATING_SUFFIX_JA.search(name)
+    return suffix is not None and suffix.start() > 0
+
+
 def _named_pair(left, right):
     if left is None or right is None:
         return left == right
     if _same_schedule_heading(left, right):
+        return True
+    left = _OPERATING_SUFFIX_KO.sub('', left).strip()
+    right = _OPERATING_SUFFIX_JA.sub('', right).strip()
+    if not left or not right:
+        return False
+    if _FACILITY_NAMES.get(left) == right:
         return True
     label = _scope_label(left)
     if label:
@@ -344,6 +366,18 @@ def _named_pair(left, right):
     from ingest.place_ja_glossary import place_entries
     return (left == right or any(left == entry['ko'] and right in entry['accepted_ja']
                                  for entry in place_entries()))
+
+
+def _check_schedule_axis(source, target, cells):
+    """Verify a row or column owner only if its cells actually contain hours."""
+    source, target = inline_text(source), inline_text(target)
+    if not (_has_schedule_owner(source) or _has_schedule_owner(target)):
+        return
+    if not _named_pair(source, target) and any(_schedule_clauses(inline_text(cell)) for cell in cells):
+        error = _ambiguous_schedule(source, target)
+        if scope := _scope_label(source):
+            error.diagnostic['scopeLabel'] = scope
+        raise error
 
 
 def _schedule_candidates(text):
@@ -402,7 +436,7 @@ def _compare_operating_schedule(ko, ja):
                     m['suffix'] and (m['base'] or m['days']) for m in _CLAUSE.finditer(text))):
                 raise _ambiguous_schedule(ko, ja)
         return False
-    if not (_scope_label(left_name or '') or _scope_label(right_name or '')) and not any(len(side) > 1 or any(v[0][2] is None for v in side.values())
+    if not (_has_schedule_owner(left_name) or _has_schedule_owner(right_name)) and not any(len(side) > 1 or any(v[0][2] is None for v in side.values())
                                                   for side in (left, right)):
         return False
     label = _scope_label(left_name or '')
@@ -490,19 +524,20 @@ def _scoped_bullet_view(korean, japanese):
             continue
         source_heading = parent[2] if parent else source
         target_heading = other_parent[2] if other_parent else target
-        scope = _scope_label(source_heading)
-        if not (_same_schedule_heading(source_heading, target_heading)
-                or scope and scope == _scope_label(target_heading)):
+        generic = _same_schedule_heading(source_heading, target_heading)
+        if not (generic or _has_schedule_owner(source_heading) or _has_schedule_owner(target_heading)):
             continue
         marker, src = siblings(left, index+1)
         other_marker, dst = siblings(right, index+1)
         if parent and (not marker or len(marker) <= len(parent[1])):
             continue
+        if not generic and src and dst and not _named_pair(source_heading, target_heading):
+            with validation_location(field='body', line=index+1):
+                raise _ambiguous_schedule(' / '.join(src), ' / '.join(dst))
         if marker != other_marker or max(len(src), len(dst)) < 2:
             continue
         with validation_location(field='body', line=index+2):
-            owner = scope + ': ' if scope else ''
-            if (_compare_operating_schedule(owner + ' / '.join(src), owner + ' / '.join(dst))
+            if (_compare_operating_schedule(' / '.join(src), ' / '.join(dst))
                     and len(src) == len(dst)):
                 right[index+1:index+1+len(src)] = left[index+1:index+1+len(src)]
     return '\n'.join(right)
@@ -1043,6 +1078,8 @@ def _validate_markdown(korean: str, japanese: str, *, report=None, seoul_grouped
             with _advisory(report, field='body', table=table, row=0, column=column):
                 _validate_links(source_header, target_header)
                 _validate_role_label(source_header, target_header)
+                _check_schedule_axis(source_header, target_header, (row[column - 1] for row in source.rows
+                                                                     if len(row) >= column))
                 if grouped and column > 1:
                     valid = {'平日'} if column == 2 else {'週末', '土日', '土・日'}
                     if inline_text(target_header).strip() not in valid:
@@ -1052,12 +1089,7 @@ def _validate_markdown(korean: str, japanese: str, *, report=None, seoul_grouped
                 with _advisory(report, field='body', table=table, row=row, column=column):
                     if column == 1:
                         _validate_role_label(source_cell, target_cell)
-                        scope = _scope_label(inline_text(source_cell))
-                        if scope and scope != _scope_label(inline_text(target_cell)) and any(
-                                _schedule_clauses(inline_text(cell)) for cell in source_row[1:]):
-                            error = _ambiguous_schedule(inline_text(source_cell), inline_text(target_cell))
-                            error.diagnostic['scopeLabel'] = scope
-                            raise error
+                        _check_schedule_axis(source_cell, target_cell, source_row[1:])
                     if grouped:
                         _validate_session_exclusion(source_cell, target_cell)
                     if grouped or is_weekday_matrix(source.headers):

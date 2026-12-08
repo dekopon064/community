@@ -131,6 +131,48 @@ class ScopedSchedules(unittest.TestCase):
             detail = save_receipt(lambda: compare([full], ['営業時間：'+closing+' / '+base]))
             self.assertEqual(detail['reason'],'mismatch')
 
+    def test_owned_operating_headings_at_worker(self):
+        ko_hours = '10:00~21:30 (금,토 ~24:30)'
+        ja_hours = '10:00～21:30（金・土は24:30まで）'
+        for ko_name, ja_name in [('스케이트장 운영', 'スケートリンク営業'),
+                                 ('공연 A 운영 시간', '公演 Aの営業時間'),
+                                 ('중부시장 운영', '中部市場営業時間'),
+                                 ('도서관 이용 시간', '図書館の利用時間')]:
+            with self.subTest(heading=ko_name):
+                ko = '- 하나\n- 둘\n- 셋\n- ' + ko_name + ': ' + ko_hours
+                ja = '- 一\n- 二\n- 三\n- ' + ja_name + '：' + ja_hours
+                adapter = Mock(_summary_ready=True, _translation_attempted=False)
+                adapter._create.return_value = {'title_ja': '日程', 'content_ja': ja}
+                ChatGPTPlanAdapter.translate_ja(adapter, '일정', ko)
+                adapter._create.assert_called_once()
+
+        ko = '- 스케이트장 운영: ' + ko_hours
+        ja = '- スケートリンク営業：' + ja_hours
+        for target, reason in [(ja.replace('24:30', '24:45'), 'mismatch'),
+                               (ja.replace('21:30', '21:45'), 'mismatch'),
+                               (ja.replace('金・土', '金'), 'missing'),
+                               (ja.replace('は24:30', 'は10:00～24:30'), 'added'),
+                               (ja.replace('スケートリンク', '公演 A'), 'ambiguous'),
+                               (ja.replace('営業', '教室受付'), 'ambiguous')]:
+            with self.subTest(target=target):
+                self.assertEqual(worker_receipt(ko, target)['reason'], reason)
+
+    def test_owned_schedules_do_not_move(self):
+        for ko, ja in [
+            ('- 공연 A 운영: 09:00~12:00\n- 공연 B 운영: 15:00~18:00',
+             '- 公演 A営業：15:00～18:00\n- 公演 B営業：09:00～12:00'),
+            ('- 홀 A 운영: 09:00~12:00', '- ホール B営業：09:00～12:00'),
+            ('| 스케이트장 운영 | 수영장 운영 |\n|---|---|\n| 09:00~12:00 | 15:00~18:00 |',
+             '| プール営業 | スケートリンク営業 |\n|---|---|\n| 09:00～12:00 | 15:00～18:00 |'),
+            ('- 서쪽 스케이트장 운영: 09:00~12:00', '- 東スケートリンク営業：09:00～12:00'),
+            ('| 장소 | 시간 |\n|---|---|\n| 중부시장 운영 | 09:00~12:00 |',
+             '| 会場 | 時間 |\n|---|---|\n| 鐘路3街駅営業 | 09:00～12:00 |'),
+            ('- 공연 A 운영\n  - 기본 10:00~21:30\n  - 금,토 ~24:30',
+             '- 公演 B営業\n  - 通常10:00～21:30\n  - 金・土は24:30まで'),
+        ]:
+            with self.subTest(ko=ko):
+                self.assertEqual(worker_receipt(ko, ja)['rule'], 'dated_schedule_clock')
+
     def test_language_context(self):
         source='[신청 방법]\n검색어 ‘예약 확인’을 입력하세요.'
         menu='検索語「예약 확인」を入力してください。'
