@@ -324,25 +324,12 @@ class ExistingWorkerTests(unittest.TestCase):
                     return {'outcome':'inserted','candidateId':c['sourceItemId']}
                 raise AssertionError(name)
             provider=ChatGPTPlanAdapter(session=verified_session(),client=client)
-            from unittest.mock import Mock
-            review_client=streamed([response(json.dumps({'rows':[]})) for _ in range(expected)])
-            def quality_rpc(name,args):
-                if name=='assistance_quality_claim':
-                    self.assertTrue(calls[-1].startswith('finish_'))
-                    calls.append(name)
-                    return {'version':'v1','body':'보존 원문'}
-                if name=='assistance_finish':
-                    self.assertEqual(args['p_result'],[])
-                    calls.append(name)
-                    return True
-                return rpc(name,args)
-            db=ProgramAIAdapter(quality_rpc)
-            db.quality_provider=Mock(side_effect=lambda:ChatGPTPlanAdapter(session=verified_session(),client=review_client))
+            db=ProgramAIAdapter(rpc)
             def close():closed.append(1);provider.close()
             worker=ExistingWorkers(PROJECT,ai_context=lambda:(db,provider,close))
             result=worker(dict(source='all',kind='ai',limit=limit))
             self.assertEqual(result['state'],'completed',msg=(limit,calls,len(client.calls),result));self.assertEqual(result['counts']['completed'],expected)
-            self.assertEqual(len(review_client.calls),expected);self.assertEqual(calls.count('assistance_finish'),expected)
+            self.assertFalse(any(name.startswith('assistance_') for name in calls))
             self.assertEqual(len(client.calls),expected*2);self.assertEqual(calls.count('admin_review_ai_queue'),2 if limit=='all' else 1)
             self.assertEqual(sum(n.startswith('finish_') for n in calls),expected);self.assertEqual(closed,[1]);self.assertEqual(contexts,originals)
 

@@ -418,6 +418,7 @@ def _ambiguous_schedule(ko, ja):
     right, ja_quotes = _schedule_candidates(ja)
     error = ValidationError('dated_schedule_clock', 'ambiguous', location={'period_role': 'operation'},
                             expected=left, actual=right)
+    error.schedule_pair = (ko, ja)  # Anchor the private review to this compared fragment.
     for key, quotes in (('koCandidateQuotes', ko_quotes), ('jaCandidateQuotes', ja_quotes)):
         if quotes:
             error.diagnostic[key] = quotes
@@ -481,6 +482,7 @@ def _compare_operating_schedule(ko, ja):
         if label:
             error.diagnostic['scopeLabel'] = label
         add_schedule_excerpts(error, a[1] if a else '', b[1] if b else '', contexts=(ko, ja))
+        error.schedule_pair = (ko, ja)  # Anchor the private review to this compared fragment.
         raise error
     return True
 

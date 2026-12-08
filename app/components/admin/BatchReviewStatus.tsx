@@ -39,10 +39,10 @@ export function BatchReviewStatus({run,onOpen}:{run:WorkerRun;onOpen?:(id:string
   return <section aria-label="후보 및 검수 결과" className="space-y-3">
     {status&&<p role="status">{status}</p>}
     {rows&&<>
-      <h4 className="font-semibold">후보 생성 {completed}건 (품질 검수 완료 {reviewed}건 · 미완료 {candidates.length-reviewed-unknown}건{unknown>0&&` · 기록 미확인 ${unknown}건`}) · 번역 실패 {translations.length}건 · 미처리 {remaining}건</h4>
+      <h4 className="font-semibold">후보 생성 {completed}건 (품질 검수 완료 {reviewed}건 · 미완료 {candidates.length-reviewed-unknown}건{unknown>0&&` · 현재 버전 점검 기록 없음 ${unknown}건`}) · 번역 실패 {translations.length}건 · 미처리 {remaining}건</h4>
       {!run.jobIds&&<p>이전 실행은 실패 순번과 같은 시간대의 저장 기록을 대조했습니다. 대기 상태는 현재 조회값입니다.</p>}
       {stopped&&<p role="status">마지막 처리 글 · {stopped.title} · {stage}</p>}
-      {candidates.filter(r=>r.quality!=='complete').map(r=><p key={r.job}>{r.title} · {r.quality==='unknown'?'검수 기록 확인 필요':'품질 검수 미완료'}{!run.jobIds&&r.quality==='incomplete'&&' · 당시 세부 사유 미기록'}{' '}
+      {candidates.filter(r=>r.quality!=='complete').map(r=><p key={r.job}>{r.title} · {r.quality==='unknown'?'현재 버전 점검 기록 없음':'품질 검수 미완료'}{!run.jobIds&&r.quality==='incomplete'&&' · 당시 세부 사유 미기록'}{' '}
         <button type="button" className={secondaryButton} disabled={!onOpen} onClick={()=>onOpen?.(r.candidate!)}>저장된 후보 열기</button></p>)}
       {translations.map(f=><details key={f.sequence}><summary>{rows.find(r=>r.item===f.sourceItemId)?.title??f.title} · 번역 실패 근거</summary>
         {failureLines(f.detail).map((line,i)=><p key={i}>{line}</p>)}</details>)}

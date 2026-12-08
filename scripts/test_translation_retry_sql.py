@@ -12,7 +12,7 @@ MIGRATIONS = Path(__file__).resolve().parents[1] / 'supabase/migrations'
 
 
 def verify(sql,interrupt=False):
-    for name in ('ai_batch_quality_recovery','schedule_excerpt_quality_reconciliation','manual_translation_retry'):
+    for name in ('ai_batch_quality_recovery','schedule_excerpt_quality_reconciliation','manual_translation_retry','manual_candidate_quality'):
         sql(next(MIGRATIONS.glob('*_'+name+'.sql')).read_text(encoding='utf8'))
 
     def invoke(name, params):
@@ -113,7 +113,7 @@ def verify(sql,interrupt=False):
         outcomes=list(pool.map(worker.translation_retry,[run,duplicate]))
     results=[status(r)[0] for r in [run,duplicate]]
     assert sorted(r['state'] for r in results)==['completed','skipped'],(outcomes,results,pro.calls)
-    assert pro.calls==['summary','translation','quality'],pro.calls
+    assert pro.calls==['summary','translation'],pro.calls
     assert worker.translation_retry(run)['state']=='stopped'
     assert sum(bool(r['candidate']) for r in results)==1
     remaining=[r for r in list_rows() if r['reason']=='ready']
@@ -135,6 +135,17 @@ def verify(sql,interrupt=False):
     assert [r['state'] for r in report]==['skipped','completed'],report
     assert report[0]['reason']=='facts_changed' and pro.calls.count('translation')==1
     assert len([r for r in list_rows() if r['reason']=='candidate'])==2
+    assert pro.calls==['summary','translation']
+    cid=report[1]['candidate']
+    detail=invoke('admin_review_detail',dict(p_kind='candidates',p_id=cid))
+    version=detail['version']
+    request=str(uuid4())
+    assert invoke('assistance_quality_prepare',dict(p_id=cid,p_version=version,p_run=request))
+    worker._program_db=lambda:adapter
+    worker._plan_provider=lambda:pro
+    assert worker.quality_retry(request)['code']=='quality_item'
+    assert pro.calls==['summary','translation','quality']
+    assert invoke('admin_review_detail',dict(p_kind='candidates',p_id=cid))['content']==detail['content']
     assert sql("select quality_failure is not null and result is null from machimoa_review.review_assistance where kind='quality' and item="+literal(report[1]['candidate']))=='t'
     print('PASS changed fact skipped without calls; quality failure retained saved candidate',flush=True)
 

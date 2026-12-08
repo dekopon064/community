@@ -281,7 +281,10 @@ class ChatGPTPlanAdapter:
     def translate_for_review(self, title, content_ko, review):
         return self.translate_ja(title, content_ko, review=review)
 
-    def translate_ja(self, title, content_ko, *, review=None):
+    def translate_candidate_ja(self, title, content_ko):
+        return self.translate_ja(title, content_ko, private_candidate=True)
+
+    def translate_ja(self, title, content_ko, *, review=None, private_candidate=False):
         if not self._summary_ready or self._translation_attempted:
             raise AiJobError('ai_call_budget')
         self._translation_attempted = True
@@ -291,7 +294,7 @@ class ChatGPTPlanAdapter:
         capture('translation', payload)
         title_ja, content_ja = validate_translation_payload(payload)
         capture('translation', {'title_ja': title_ja, 'content_ja': content_ja})
-        if review is None:
+        if review is None and not private_candidate:
             validate_japanese_output(title_ja, content_ja, korean_source=title + '\n' + content_ko)
             validate_translation_fidelity(title, content_ko, title_ja, content_ja)
         return title_ja, content_ja, 'success', self._session.model

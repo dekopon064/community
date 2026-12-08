@@ -158,12 +158,12 @@ class ExistingWorkers:
                     return process_reclassified_job(db,source_item_id=item['sourceItemId'],revision=item['revision'],
                         classification_version=item['classificationVersion'],queued_job_id=item['jobId'],
                         summarize_ko=getattr(provider,summarize),translate_ja=provider.translate_ja,
-                        worker_id='pc-ai-'+uuid4().hex,no_retry=True)
+                        worker_id='pc-ai-'+uuid4().hex,no_retry=True, manual_quality=True)
                 if run is None:
                     raise ValueError("classification_version_required")
                 return run(db,source_item_id=item['sourceItemId'],revision=item['revision'],
                     summarize_ko=getattr(provider,summarize),translate_ja=provider.translate_ja,worker_id='pc-ai-'+uuid4().hex,
-                    no_retry=True)
+                    no_retry=True, manual_quality=True)
             except Exception as exc:
                 # Preserve the identity of the item that actually stopped the run.
                 from ingest.ai_failure_policy import unknown_failure_result
@@ -254,7 +254,6 @@ class ExistingWorkers:
         provider=self._plan_provider()
         try:
             db=self._program_db()
-            db.quality_provider=self._plan_provider
             return db,provider,lambda:close_provider_adapter(provider)
         except Exception:
             close_provider_adapter(provider);raise

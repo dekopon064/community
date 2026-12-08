@@ -207,7 +207,7 @@ def _check_numbers(required, actual, field):
                               expected=len(required), actual=len(required & actual))
 
 
-def generate_myseoul_output(c: dict[str, Any], *, summarize_ko: Callable, translate_ja: Callable, review=None) -> dict[str, str]:
+def generate_myseoul_output(c: dict[str, Any], *, summarize_ko: Callable, translate_ja: Callable, review=None, manual_quality=False) -> dict[str, str]:
     check = review.check if review else lambda validator, *args, **kwargs: validator(*args, **kwargs)
     draft = current_output.get()
     links = c["facts"].get('application_links', [])
@@ -285,6 +285,9 @@ def generate_myseoul_output(c: dict[str, Any], *, summarize_ko: Callable, transl
         if draft is not None:
             draft['ko'] = content
     with failure_stage('translation'):
+        if manual_quality:
+            from ingest.program_candidate_review import private_translation
+            return private_translation(c['title'], content, summary, model, translate_ja)
         translate_review = getattr(getattr(translate_ja, '__self__', None), 'translate_for_review', None)
         if review is not None and translate_review:
             title_ja, content_ja, status_ja, _ = translate_review(c["title"], content, review)

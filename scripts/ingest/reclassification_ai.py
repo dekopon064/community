@@ -532,7 +532,7 @@ def assemble_reclassified_seoul(content, context, *, review=None):
 
 def process_reclassified_job(adapter:ProgramAIAdapter,*,source_item_id:str,revision:str,classification_version:int,
         summarize_ko:Callable,translate_ja:Callable,worker_id:str,lease_seconds:int=300,no_retry:bool=False,
-        queued_job_id:str|None=None)->AiWorkerResult:
+        queued_job_id:str|None=None, manual_quality:bool=False)->AiWorkerResult:
     try:
         UUID(source_item_id)
         if type(no_retry) is not bool:raise ValueError()
@@ -601,48 +601,48 @@ def process_reclassified_job(adapter:ProgramAIAdapter,*,source_item_id:str,revis
             fee_block=format_reviewed_block('비용: '+_public_fees(native['fees'])) if native['fees'] else ''
             validate_assembled_fees(content,fact_sections(native)['activity'],canonical_block=fee_block)
         stage='translation'
-        title_ja,content_ja,status_ja,_=translate_ja(c['title'],content,**({'review': review} if review else {}))
-        if status_ja!='success' or not isinstance(title_ja,str) or not isinstance(content_ja,str):raise ValidationError('translation_result', 'missing_or_invalid')
-        draft.update(jaTitle=title_ja, ja=content_ja)
-        stage='japanese_validation'
-        content_ja=normalize_schedule_heading(content_ja,'ja')
-        if notices:
-            content_ja=festival_translation_clocks(content,content_ja,notices)
-        if native.get('schema_version')=='program-scope-v1-local':
-            from ingest.seoul_content import validate_public_body
-            validate_public_body(content_ja)
-            from ingest.seoul_public_guidance import validate_public_guidance
-            if review is None:
-                validate_public_guidance(content_ja,'ja')
-        summary_ja=extract_summary_section(content_ja,JA_SUMMARY_HEADER,JA_SECTION_HEADERS)
-        if review:
-            review.check_japanese(c['title'], content, title_ja, content_ja)
+        if manual_quality:
+            from ingest.program_candidate_review import private_translation
+            output = private_translation(c['title'], content, summary, model, translate_ja, session_notices=notices)
+            metadata = None
         else:
-            validate_japanese_output(title_ja,content_ja,korean_source=c['title']+'\n'+content)
-        if native.get('schema_version')=='program-scope-v1-local':
-            if review is None:
+            title_ja,content_ja,status_ja,_=translate_ja(c['title'],content,**({'review': review} if review else {}))
+            if status_ja!='success' or not isinstance(title_ja,str) or not isinstance(content_ja,str):raise ValidationError('translation_result', 'missing_or_invalid')
+            draft.update(jaTitle=title_ja, ja=content_ja)
+            stage='japanese_validation'
+            content_ja=normalize_schedule_heading(content_ja,'ja')
+            if notices:
+                content_ja=festival_translation_clocks(content,content_ja,notices)
+            if native.get('schema_version')=='program-scope-v1-local':
+                from ingest.seoul_content import validate_public_body
+                validate_public_body(content_ja)
+                from ingest.seoul_public_guidance import validate_public_guidance
+                if review is None:
+                    validate_public_guidance(content_ja,'ja')
+            summary_ja=extract_summary_section(content_ja,JA_SUMMARY_HEADER,JA_SECTION_HEADERS)
+            if review:
+                review.check_japanese(c['title'], content, title_ja, content_ja)
+            else:
+                validate_japanese_output(title_ja,content_ja,korean_source=c['title']+'\n'+content)
+            if native.get('schema_version')=='program-scope-v1-local':
+                if review is None:
+                    from ingest.translation_validation import validate_translation_fidelity
+                    validate_translation_fidelity(c['title'],content,title_ja,content_ja, seoul_grouped=True)
+            else:
+                numbers=lambda v:{int(x.replace(',','')) for x in re.findall(r'\d[\d,]*',v)}
+                if not numbers(verified).issubset(numbers(content_ja)):raise ValueError()
+            if c['source'] == 'seoul_culture_portal':
                 from ingest.translation_validation import validate_translation_fidelity
-                validate_translation_fidelity(c['title'],content,title_ja,content_ja, seoul_grouped=True)
-        else:
-            numbers=lambda v:{int(x.replace(',','')) for x in re.findall(r'\d[\d,]*',v)}
-            if not numbers(verified).issubset(numbers(content_ja)):raise ValueError()
-        if c['source'] == 'seoul_culture_portal':
-            from ingest.translation_validation import validate_translation_fidelity
-            validate_translation_fidelity(c['title'],content,title_ja,content_ja)
-        output={'titleKo':c['title'],'summaryKo':summary,'contentKo':content,'titleJa':title_ja,'summaryJa':summary_ja,'contentJa':content_ja,'aiModel':model}
-        stage = 'correction'
-        metadata = review.prepare(output, native) if review else None
+                validate_translation_fidelity(c['title'],content,title_ja,content_ja)
+            output={'titleKo':c['title'],'summaryKo':summary,'contentKo':content,'titleJa':title_ja,'summaryJa':summary_ja,'contentJa':content_ja,'aiModel':model}
+            stage = 'correction'
+            metadata = review.prepare(output, native) if review else None
         stage='candidate_completion'
         result = SeoulCandidateReview.finish(adapter, {k: v for k, v in fence.items() if k != 'p_classification_version'},
             output, metadata, mode='classification', input_version=classification_version)
         if not isinstance(result,dict) or result.get('outcome') not in {'inserted','duplicate'}:raise RpcAmbiguous()
         try:UUID(result['candidateId'])
         except (KeyError,TypeError,ValueError,AttributeError):raise RpcAmbiguous() from None
-        if no_retry:
-            from ingest.review_assistance import review_saved
-            stop=review_saved(adapter,result,c,output,metadata)
-            if stop:
-                return AiWorkerResult(status='processed',claimed=1,completed=1,quality_stop=stop)
         return AiWorkerResult(status='processed',claimed=1,completed=1)
     except Exception as exc:
         if queued_job_id is not None and c['source'] in ('myseoul_program', 'seoul_culture_portal'):

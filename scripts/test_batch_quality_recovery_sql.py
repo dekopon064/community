@@ -130,6 +130,9 @@ def verify(name):
     assert valid({**saved_receipts['menu'], 'languageContext':'untrusted text'})=='f'
     assert valid({**saved_receipts['ambiguous'], 'languageContext':'schedule'})=='f'
     assert valid({**saved_receipts['menu'], 'location':{'field':'content_ja','line':37}})=='f'
+    sql(next(M.glob('*_manual_candidate_quality.sql')).read_text(encoding='utf-8'))
+    from test_manual_candidate_quality import verify_rink
+    verify_rink(sql)
     assert valid(quote)=='t'
     for unsafe in ('token-secret','010-1234-5678','공연'*33):
         assert valid({**quote,'koExcerpt':unsafe})=='f'

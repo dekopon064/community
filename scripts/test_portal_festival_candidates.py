@@ -179,7 +179,7 @@ def main():
     assert result['counts'].get('completed')==1,(result,events)
     assert events.count('summary')==events.count('translation')==1
     cid=sql("select id from machimoa_review.curation_candidates where source='seoul_culture_portal' and review_status='pending'")
-    assert events.count('quality')==1 and events.count('assistance_finish')==1,events
+    assert 'quality' not in events and 'assistance_finish' not in events,events
     assert cid and sql('select count(*) from public.curations')=='0'
     candidate=rpc('admin_review_detail','candidates',cid)
     assert '탱고 체험' in str(candidate) and 'タンゴ体験' in str(candidate)

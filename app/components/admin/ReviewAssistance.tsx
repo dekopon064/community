@@ -1,11 +1,13 @@
 'use client';
-import {useEffect,useRef,useState} from 'react';
+import {failureDetail,failureLines} from '@/app/lib/pc-worker/failure-detail';
+import {useEffect,useLayoutEffect,useRef,useState} from 'react';
 import type {CandidateContent} from '@/app/lib/review/contracts';
 import type {Offer} from '@/app/lib/review/assistance-facts';
 import {eventTopics,programTopics} from '@/app/lib/contentFilters';
 import {categories} from '@/app/lib/review/presentation';
 import {workerSources} from '@/app/lib/pc-worker/contracts';
 import {editAt} from './SeoulCandidateFindings';
+import {readEditor} from '@/app/lib/review/body-editor';
 import {secondaryButton} from './ReviewEditors';
 
 const endpoint='/api/admin/review-assistance';
@@ -54,7 +56,7 @@ export function AdviceBatch({locked,start,status}:{locked:boolean;start:(id:stri
     <p role="status">{message||status}</p>
   </section>;
 }
-type Result<T>={legacyRecovery?:boolean;qualityFailure?:string|null;retryAllowed?:boolean;started:boolean;result:T[]|null;category?:string;version?:string};
+type Result<T>={startAllowed?:boolean;legacyRecovery?:boolean;qualityFailure?:string|null;retryAllowed?:boolean;started:boolean;result:T[]|null;category?:string;version?:string};
 export function useAdvice<T>(kind:string,id:string,version:string){
   const [loaded,set]=useState<{url:string;data:Result<T>|null}|null>(null),[error,fail]=useState(false),[refresh,bump]=useState(0);
   const url='?'+new URLSearchParams({kind,id,version});
@@ -110,13 +112,77 @@ export function qualityPatch(saved:CandidateContent,current:CandidateContent,f:F
   }
   return next;
 }
+type SchedulePatch={field:'contentJa';before:string;after:string;korean:string;quote:string;reason:string};
+type TranslationCheck={kind:'translation';detail:unknown;anchor?:{line:number;column?:number};possibleLines?:number[];needsSource?:boolean;quote?:string;patch?:SchedulePatch};
+type EditableDraft={id:string;version:string;saved:CandidateContent;content:CandidateContent;change:(c:CandidateContent)=>void;locked:boolean};
+
+function TranslationFinding({finding,id,version,saved,content,change,locked}:EditableDraft&{finding:TranslationCheck}){
+  const [notice,setNotice]=useState(''),[kept,keep]=useState(false),[checking,setChecking]=useState(false);
+  const live=useRef<{content:CandidateContent;locked:boolean}|null>(null),pending=useRef(false);
+  useLayoutEffect(()=>{live.current={content,locked};return ()=>{live.current=null;};},[content,locked]);
+  let detail:ReturnType<typeof failureDetail>;
+  try{detail=failureDetail(finding.detail);}catch{return <li>저장된 번역 검사 근거의 형식을 확인해 주세요.</li>;}
+  const p=finding.patch,field=detail.location?.field==='title_ja'||detail.location?.field==='title'?'titleJa':'contentJa';
+  const patchFor=(draft:CandidateContent)=>p&&draft.contentKo===saved.contentKo&&qualityPatch(saved,draft,{...p,kind:'fact',section:'운영 시간'});
+  const canApply=Boolean(patchFor(content));
+  const applied=p&&saved.contentJa!==content.contentJa&&saved.contentJa.replace(p.before,()=>p.after)===content.contentJa;
+  async function apply(){
+    if(locked||pending.current||!canApply||kept)return;
+    pending.current=true;setChecking(true);
+    try{
+      const r=await fetch('/api/admin/review/candidates/'+id,{credentials:'same-origin',cache:'no-store'});
+      if(!r.ok)throw Error();
+      const {item}=await r.json();
+      if(!live.current)return;
+      const next=patchFor(live.current.content);
+      if(item?.id!==id||item.status!=='pending'||item.version!==version||!next||live.current.locked){
+        setNotice('후보 버전 또는 편집값이 달라졌습니다. 현재 문장을 확인해 주세요.');return;
+      }
+      change({...live.current.content,contentJa:next.contentJa});setNotice('');
+    }catch{if(live.current)setNotice('최신 후보 버전을 확인할 수 없습니다. 잠시 후 다시 확인해 주세요.');}
+    finally{pending.current=false;if(live.current)setChecking(false);}
+  }
+  const lines=saved[field].split('\n');
+  const anchor=finding.anchor?.line??(typeof detail.location?.line==="number"?detail.location.line:undefined);
+  function jump(line?:number){
+    const currentLines=content[field].split('\n');
+    if(field==='contentJa'&&line&&lines[line-1]&&currentLines[line-1]===lines[line-1]){
+      const start=currentLines.slice(0,line-1).reduce((n,v)=>n+v.length+1,0);
+      const column=finding.anchor?.column;
+      const leaf=readEditor(content[field],'ja').leaves.find(l=>l.end>start&&l.start<=start+lines[line-1].length&&(!column||l.column===column-1));
+      const root=document.getElementById(field),area=root?.querySelector('textarea');
+      if(area){area.focus();area.setSelectionRange(leaf?.start??start,leaf?.end??start+lines[line-1].length);area.scrollIntoView({block:'center'});return;}
+      const span=leaf&&root?.querySelector<HTMLElement>('[data-editor-leaf="'+leaf.id+'"]');
+      if(span){span.focus();span.scrollIntoView({block:'center'});return;}
+    }
+    editAt(field,saved[field]===content[field]?(p?.before??detail?.jaExcerpt??null):null);
+  }
+  const ambiguous=detail.reason==='ambiguous';
+  const evidence=failureLines(detail);
+  return <li className="my-3 min-w-0 space-y-2 break-words border-l-2 pl-3">
+    <h5 className="font-semibold">{p?.reason??(ambiguous?'대응 일정 확인 필요':evidence[0])}</h5>
+    {p?<><blockquote>공식 원문 · 운영 시간<br/>{p.quote}</blockquote><p>한국어 후보 · {p.korean}</p>
+      <p>현재 일본어 · {p.before}</p><p>수정 후 일본어 · {p.after}</p></>:
+      <>{finding.quote&&<blockquote>공식 원문 · 운영 시간<br/>{finding.quote}</blockquote>}{finding.needsSource&&<p>원문에서 같은 활동의 종료 시각을 확정할 수 없습니다. 근거를 확인하고 문장을 편집하세요.</p>}{ambiguous&&<p>비교할 활동 또는 시간대를 특정하기 어렵습니다. 근거를 대조한 뒤 편집하세요.</p>}
+        {evidence.slice(1).filter(l=>!l.includes('(ai_schema_error)')).map((l,i)=><p key={i}>{l}</p>)}</>}
+    <div className="flex flex-wrap gap-2">{p&&<>
+      <button type="button" className={secondaryButton} disabled={locked||checking||!canApply||kept} onClick={apply}>이 수정안 적용</button>
+      <button type="button" className={secondaryButton} disabled={locked||checking||applied} aria-pressed={kept} onClick={()=>keep(!kept)}>{kept?'현재 문구 유지 선택됨':'현재 문구 유지'}</button></>}
+      {finding.possibleLines?.length?finding.possibleLines.map(n=><button key={n} type="button" className={secondaryButton} disabled={locked} onClick={()=>jump(n)}>일본어 {n}행 편집</button>):
+      <button type="button" className={secondaryButton} disabled={locked} onClick={()=>jump(anchor)}>{anchor||p||detail.jaExcerpt?'해당 문장 편집':'일본어 입력란 열기'}</button>}
+    </div>
+    {applied&&<p role="status">초안에 적용됨 · 비공개 저장 전</p>}{notice&&<p role="status">{notice}</p>}
+    <details><summary>검사 상세 보기</summary>{evidence.map((l,i)=><p key={i}>{l}</p>)}</details>
+  </li>;
+}
 export function CandidateQuality({id,version,saved,content,change,locked,retry}:{retry?:(run:string)=>void;id:string;version:string;saved:CandidateContent;content:CandidateContent;change:(c:CandidateContent)=>void;locked:boolean}){
-  const {response,loaded,error,reload}=useAdvice<Finding>('quality',id,version);
+  const {response,loaded,error,reload}=useAdvice<Finding|TranslationCheck>('quality',id,version);
   const [kept,keep]=useState<number[]>([]);
   const retrying=useRef(false);
   const [retryNotice,notify]=useState('');
+  const canRequest=loaded&&!error&&(response?.retryAllowed||response?.startAllowed);
   async function retryReview(){
-    if(!retry||locked||retrying.current||!response?.retryAllowed)return;
+    if(!retry||locked||retrying.current||!canRequest)return;
     retrying.current=true;
     try{
       const run=crypto.randomUUID();
@@ -130,17 +196,22 @@ export function CandidateQuality({id,version,saved,content,change,locked,retry}:
   }
   return <section aria-label="후보 품질 검수" className="my-5 space-y-3 border-y py-4">
     <h3 className="font-semibold">후보 품질 검수</h3>
-    {!response?.result?<><p role="status">{error?'품질 검수 기록 조회 실패':!loaded?'품질 검수 기록 조회 중':'후보 생성 완료 · 현재 버전 품질 검수 미완료'}</p>
+    {!response?.result?<><p role="status">{error?'품질 검수 기록 조회 실패':!loaded?'품질 검수 기록 조회 중':response?.startAllowed?'후보 생성 완료 · AI 점검 전':'후보 생성 완료 · 현재 버전 품질 검수 미완료'}</p>
       {response?.qualityFailure&&<p>{response.qualityFailure==='unanchored_quality_review'?'검수 제안과 원문 인용이 일치하지 않습니다.':response.qualityFailure==='invalid_review'?'검수 응답 형식을 확인해 주세요.':response.qualityFailure==='provider_stop'?'PC 실행기의 인증과 사용량 한도를 확인하세요.':'검수에 필요한 원문 근거를 확인해 주세요.'}</p>}
+      {loaded&&!error&&!response&&<p>현재 후보 버전의 점검에 필요한 원문·확정 사실 기록을 확인할 수 없습니다.</p>}
+      {canRequest&&JSON.stringify(content)!==JSON.stringify(saved)&&<p>편집 중인 내용을 비공개 저장한 뒤 해당 버전을 점검하세요.</p>}
       {response?.started&&!response.qualityFailure&&!response.legacyRecovery&&<p>검수 시작 기록이 있고 완료 결과가 없습니다. 최신 기록을 확인하세요.</p>}
       {response?.legacyRecovery&&<p>이전 검수는 결과 불명으로 기록돼 있습니다. 이전 실행 종료가 확인되어 이 후보의 품질 검수만 한 번 요청할 수 있습니다.</p>}
-      {response?.retryAllowed&&!retry&&<p>관리자 화면 상단에서 PC 실행기 연결과 진행 중인 작업을 확인하세요.</p>}
-      {response?.retryAllowed&&<button type="button" className={secondaryButton} disabled={locked||!retry||JSON.stringify(content)!==JSON.stringify(saved)} onClick={retryReview}>{response.legacyRecovery?'품질 검수 1회 다시 요청':'품질 검수만 다시 실행'}</button>}
+      {canRequest&&!retry&&<p>관리자 화면 상단에서 PC 실행기 연결과 진행 중인 작업을 확인하세요.</p>}
+      {canRequest&&<button type="button" className={secondaryButton} disabled={locked||!retry||JSON.stringify(content)!==JSON.stringify(saved)} onClick={retryReview}>{response?.startAllowed?'이 후보 AI 점검':response?.legacyRecovery?'품질 검수 1회 다시 요청':'품질 검수만 다시 실행'}</button>}
       <button type="button" className={secondaryButton} onClick={reload}>검수 결과 다시 확인</button>
       {retryNotice&&<p role="status">{retryNotice}</p>}</>:<>
       {!response.result.length&&<p>이 버전에서 추가로 제안된 문구가 없습니다.</p>}
+      {response.result.some(f=>f.kind==='translation')&&<div><h4 className="font-semibold">한·일 번역 대조 결과</h4><ul>
+        {response.result.filter((f):f is TranslationCheck=>f.kind==='translation').map((finding,i)=><TranslationFinding key={i} finding={finding} id={id} version={version} saved={saved} content={content} change={change} locked={locked}/>)}
+      </ul></div>}
       {(['fact','style'] as const).map(kind=>{
-        const rows=response.result!.map((f,i)=>({f,i})).filter(x=>x.f.kind===kind);
+        const rows=response.result!.filter((f):f is Finding=>f.kind!=='translation').map((f,i)=>({f,i})).filter(x=>x.f.kind===kind);
         return rows.length>0&&<div key={kind}><h4 className="font-semibold">{kind==='fact'?'게시 전에 확인할 사실 차이':'선택 가능한 표현 개선'}</h4>
         {rows.map(({f,i})=>{const patch=qualityPatch(saved,content,f);
           return <div key={i} className="my-3 space-y-1 break-words"><p>{f.field.endsWith('Ko')?'한국어':'일본어'} · {f.section} · {f.reason}</p>

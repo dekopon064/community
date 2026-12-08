@@ -24,7 +24,7 @@ PROGRAM_FAILURE_ENDPOINTS = {
 def process_program_job(adapter: ProgramAIAdapter, *, source_item_id: str, revision: str,
         summarize_ko: Callable, translate_ja: Callable, rpc_source: str, validate: Callable, generate: Callable, review_source: Callable,
         worker_id: str = "ingest-program-worker", lease_seconds: int = 600,
-        no_retry: bool = False) -> AiWorkerResult:
+        no_retry: bool = False, manual_quality: bool = False) -> AiWorkerResult:
     """Shared explicit-target transport/attempt handling, no general worker claim."""
     if rpc_source not in PROGRAM_FAILURE_ENDPOINTS or type(no_retry) is not bool:
         return AiWorkerResult(status="ai_state_unknown")
@@ -61,12 +61,13 @@ def process_program_job(adapter: ProgramAIAdapter, *, source_item_id: str, revis
     review = ProgramCandidateReview(getattr(owner, 'suggest_program_review', None)) if no_retry else None
     stage = "generation"
     try:
-        output = generate(c, summarize_ko=summarize_ko, translate_ja=translate_ja, review=review)
+        output = generate(c, summarize_ko=summarize_ko, translate_ja=translate_ja, review=review,
+                          **({"manual_quality": True} if manual_quality else {}))
         if no_retry:
             stage = "japanese_validation"
             validate_candidate_fields(output)
         metadata = None
-        if review and review.issues:
+        if not manual_quality and review and review.issues:
             stage = "correction"
             metadata = review.propose(output, review_source(c))
         stage = "candidate_completion"
@@ -81,11 +82,6 @@ def process_program_job(adapter: ProgramAIAdapter, *, source_item_id: str, revis
             UUID(result["candidateId"])
         except (KeyError, TypeError, ValueError, AttributeError):
             raise RpcAmbiguous() from None
-        if no_retry:
-            from ingest.review_assistance import review_saved
-            stop=review_saved(adapter,result,c,output,metadata)
-            if stop:
-                return AiWorkerResult(status='processed',claimed=1,completed=1,quality_stop=stop)
         return AiWorkerResult(status="processed", claimed=1, completed=1)
     except Exception as exc:
         stage = getattr(exc, "failure_stage", stage)

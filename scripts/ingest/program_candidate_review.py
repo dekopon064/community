@@ -42,6 +42,31 @@ def validate_candidate_fields(output):
         raise ValidationError('required_text_field', 'empty_or_too_long')
 
 
+def private_translation(title, korean, summary, model, translate, *, session_notices=()):
+    """Build a structurally valid private draft without an editorial verdict."""
+    from ingest.body_sections import normalize_schedule_heading
+    from ingest.seoul_content import validate_public_body
+
+    generate = getattr(getattr(translate, '__self__', None), 'translate_candidate_ja', translate)
+    title_ja, japanese, status, _ = generate(title, korean)
+    if status != 'success' or not isinstance(japanese, str):
+        raise ValidationError('translation_result', 'missing_or_invalid')
+    japanese = normalize_schedule_heading(japanese, 'ja')
+    validate_public_body(japanese)
+    if session_notices:
+        from ingest.reclassification_ai import festival_translation_clocks
+        try:
+            japanese = festival_translation_clocks(korean, japanese, session_notices)
+        except ValidationError:
+            # Preserve the private draft for manual inspection if scopes cannot be aligned.
+            pass
+    output = dict(titleKo=title, summaryKo=summary, contentKo=korean, titleJa=title_ja,
+                  summaryJa=extract_summary_section(japanese, JA_SUMMARY_HEADER, JA_SECTION_HEADERS),
+                  contentJa=japanese, aiModel=model)
+    validate_candidate_fields(output)
+    return output
+
+
 class ProgramCandidateReview:
     def __init__(self, suggest):
         self.suggest = suggest

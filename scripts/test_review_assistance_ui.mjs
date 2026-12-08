@@ -49,7 +49,9 @@ const instance='22000000-0000-4000-8000-000000000002';
 const css=(await require('postcss')([require('@tailwindcss/postcss')({base:root})]).process(await readFile(path.join(root,'app/globals.css'),'utf8'),{from:path.join(root,'app/globals.css')})).css;
 const schedulePreview=process.argv.includes('--schedule-preview');
 const retryPreview=process.argv.includes('--retry-preview');
-const origin=retryPreview?'http://127.0.0.1:4526':schedulePreview?'http://127.0.0.1:4512':'http://127.0.0.1:4432';
+const patchPreview=process.argv.includes('--quality-patch-preview');
+const qualityPreview=patchPreview||process.argv.includes('--quality-preview');
+const origin=patchPreview?'http://127.0.0.1:4541':qualityPreview?'http://127.0.0.1:4539':retryPreview?'http://127.0.0.1:4526':schedulePreview?'http://127.0.0.1:4512':'http://127.0.0.1:4432';
 async function respond(u,method,body){
  const url=new URL(u,origin),p=url.pathname;
  const req=new Request(url,{method,headers:{origin,'Content-Type':'application/json'},...(method==='POST'?{body}:{})});
@@ -79,13 +81,119 @@ async function respond(u,method,body){
  return json({busy:false,run});}
  return json({code:'not_found'},{status:404});
 }
-if(process.argv.includes('--preview')||schedulePreview||retryPreview){
+// Fake PC and private save transport. Evidence comes from the worker validator.
+function manualQualityFixture(){
+ const candidate=structuredClone(workshop);
+ candidate.source.name='seoul_culture_portal';
+ candidate.content.titleKo='[합성] 서울광장 스케이트장';
+ candidate.content.titleJa='ソウル広場スケートリンク';
+ candidate.source.body='스케이트장 운영: 10:00~21:30 (금,토 ~24:30)';
+ Object.assign(candidate.content,{summaryKo:'스케이트장을 운영합니다.',summaryJa:'スケートリンクを営業します。',
+   contentKo:'[한 줄 요약]\n스케이트장을 운영합니다.\n[주요 내용]\n- '+candidate.source.body+'\n- 공연 A: 16:00~20:30 (일 ~24:45)',
+   contentJa:'[要約]\nスケートリンクを営業します。\n[主な内容]\n- スケートリンク営業：10:00～21:30（金・土は24:45まで）\n- 公演 B：16:00～20:30（日は24:45まで）'});
+ let state={startAllowed:true,started:false,result:null},authorized=null,latest=null,checks=0,saves=0;
+ const fixtureRpc={async rpc(name,args){
+   let data=null;
+   if(name==='assistance_read')data=state;
+   else if(name==='assistance_quality_prepare'){
+     data=args.p_id===candidate.id&&args.p_version===candidate.version&&(state.startAllowed||state.retryAllowed);
+     if(data)authorized=args.p_run;
+   }else if(name==='admin_review_detail')data=candidate;
+   else if(name==='admin_review_save_candidate'||name==='admin_review_save_candidate_image'){
+     assert.equal(args.p_id,candidate.id);assert.equal(args.p_revision,candidate.revision);assert.equal(args.p_version,candidate.version);
+     candidate.content=structuredClone(args.p_content);candidate.version='d'.repeat(64);saves++;
+     state={started:false,startAllowed:true,result:null};data=candidate;
+   }else if(name==='admin_review_list')data=args.p_offset?[]:[{id:candidate.id,title:candidate.content.titleKo,sourceName:candidate.source.name,status:candidate.status,reasons:[]}];
+   else return rpc.rpc(name,args);
+   return {data,error:null};
+ }};
+ const dependencies={...deps,client:()=>fixtureRpc,store:()=>new DatabaseReviewStore(fixtureRpc)};
+ return {candidate,get saves(){return saves;},get checks(){return checks;},async reply(url,method,body){
+   const req=new Request(url,{method,headers:{origin,'Content-Type':'application/json'},...(method==='POST'?{body}:{})});
+   if(url.pathname==='/api/admin/review-assistance'&&(url.searchParams.get('kind')==='quality'||method==='POST'&&JSON.parse(body).kind==='quality_retry'))return assistanceRequest(req,dependencies);
+   if(url.pathname==='/api/admin/review'&&url.searchParams.get('kind')==='candidates')return listReviews(req,dependencies);
+   if(url.pathname==='/api/admin/review/candidates/'+candidate.id)return reviewDetail(req,'candidates',candidate.id,dependencies);
+   if(url.pathname==='/fixture-pc/status')return json({busy:false,run:latest});
+   if(url.pathname==='/fixture-pc/run'){
+     assert.equal(grant.command.kind,'quality_retry');
+     assert.ok(authorized&&authorized===grant.requestId);authorized=null;checks++;
+     const failFirst=checks===1&&!patchPreview;
+     state=failFirst?{started:true,result:null,retryAllowed:true,qualityFailure:'invalid_review'}:
+       {started:true,result:JSON.parse(execFileSync('python',['-B',path.join(root,'scripts/test_candidate_schedule_advice.py'),'--findings'],{
+         input:JSON.stringify({content:candidate.content,source:candidate.source.body}),encoding:'utf8',env:{...process.env,PYTHONUTF8:'1'}}))};
+     latest={requestId:grant.requestId,command:grant.command,state:failFirst?'stopped':'completed',
+       code:failFirst?'quality_item':'completed',counts:{completed:failFirst?0:1}};
+     return json({busy:false,run:latest});
+   }
+   return null;
+ }};
+}
+
+async function checkManualQuality(browser,width){
+ const fixture=manualQualityFixture(),page=await browser.newPage({viewport:{width,height:820}});
+ try{
+   await page.route('**/*',async route=>{
+     const req=route.request(),url=new URL(req.url());if(url.origin!==origin)return route.abort();
+     const reply=await fixture.reply(url,req.method(),req.postData())??await respond(req.url(),req.method(),req.postData());
+     return route.fulfill({status:reply.status,body:Buffer.from(await reply.arrayBuffer()),headers:Object.fromEntries(reply.headers)});
+   });
+   const button=name=>page.getByRole('button',{name,exact:true});
+   await page.goto(origin);
+   await button('PC 연결').click();
+   await page.getByText('PC 연결됨',{exact:true}).waitFor();
+   await button('AI 결과 후보 검토').click();
+   await page.getByRole('complementary').getByText(fixture.candidate.content.titleKo,{exact:true}).click();
+   const panel=page.getByRole('region',{name:'후보 품질 검수'});
+   await panel.getByText('후보 생성 완료 · AI 점검 전').waitFor();
+   assert.equal(fixture.checks,0);
+   const japanese=await page.locator('#contentJa').innerText();
+   assert.ok(japanese.includes('24:45'));
+   await button('이 후보 AI 점검').evaluate(el=>{el.click();el.click();});
+   await panel.getByText('검수 응답 형식을 확인해 주세요.').waitFor();
+   assert.equal(fixture.checks,1);
+   assert.equal(await page.locator('#contentJa').innerText(),japanese);
+   await button('품질 검수만 다시 실행').click();
+   await panel.getByText('한·일 번역 대조 결과').waitFor();
+   assert.equal(fixture.checks,2);
+   assert.equal(await page.locator('#contentJa').innerText(),japanese);
+   assert.equal(await page.evaluate(()=>document.documentElement.scrollWidth<=innerWidth),true);
+   const exact=panel.getByRole('listitem').filter({has:page.getByRole('heading',{name:'금·토 종료 시각이 15분 다릅니다.'})});
+   await exact.getByText('현재 일본어 · スケートリンク営業：10:00～21:30（金・土は24:45まで）',{exact:true}).waitFor();
+   await exact.getByText(fixture.candidate.source.body,{exact:false}).first().waitFor();
+   const uncertain=panel.getByRole('listitem').filter({has:page.getByRole('heading',{name:'대응 일정 확인 필요',exact:true})}).first();
+   assert.equal(await uncertain.getByRole('button',{name:'이 수정안 적용'}).count(),0);
+   await uncertain.getByRole('button',{name:'해당 문장 편집'}).click();
+   assert.ok(await page.evaluate(()=>document.activeElement?.textContent.includes('公演 B')));
+   await exact.getByRole('button',{name:'현재 문구 유지',exact:true}).click();
+   assert.ok(await button('이 수정안 적용').isDisabled());
+   await button('현재 문구 유지 선택됨').click();
+   const before=structuredClone(fixture.candidate.content);
+   await page.locator('#titleJa').fill(before.titleJa+'（案内）');
+   fixture.candidate.version='b'.repeat(64);
+   await button('이 수정안 적용').click();
+   await exact.getByText('후보 버전 또는 편집값이 달라졌습니다. 현재 문장을 확인해 주세요.').waitFor();
+   assert.equal(await page.locator('#contentJa').innerText(),japanese);
+   fixture.candidate.version='a'.repeat(64);
+   await button('이 수정안 적용').evaluate(el=>{el.click();el.click();});
+   await exact.getByText('초안에 적용됨 · 비공개 저장 전').waitFor();
+   assert.equal(await page.locator('#contentJa').innerText(),japanese.replace('金・土は24:45','金・土は24:30'));
+   assert.deepEqual(before,fixture.candidate.content);assert.equal(fixture.saves,0);
+   await button('수정 저장').click();
+   await page.getByText(/서울광장 스케이트장 · 비공개로 저장했습니다/).first().waitFor();
+   assert.equal(fixture.checks,2);assert.equal(fixture.saves,1);
+   assert.deepEqual(fixture.candidate.content,{...before,titleJa:before.titleJa+'（案内）',contentJa:before.contentJa.replace('金・土は24:45','金・土は24:30')});
+   console.log('PASS '+width+'px original, targeted draft, ambiguous editor, stale version, keep and private save, one candidate');
+ }finally{await page.close();}
+}
+
+if(process.argv.includes('--preview')||schedulePreview||retryPreview||qualityPreview){
+ const manual=qualityPreview?manualQualityFixture():null;
  const historical=schedulePreview?historicalFixture(true):null;
  const retry=retryPreview?mixedRetryFixture(assistanceRequest):null;
  const server=createServer(async(req,res)=>{
  try{const parts=[];for await(const part of req)parts.push(part);
  const body=Buffer.concat(parts).toString();
- const result=(await retry?.reply(new URL(req.url,origin),req.method,body))??historical?.reply(new URL(req.url,origin),req.method,body)??await respond(req.url,req.method,body);
+ const result=(await manual?.reply(new URL(req.url,origin),req.method,body))??(await retry?.reply(new URL(req.url,origin),req.method,body))??historical?.reply(new URL(req.url,origin),req.method,body)??await respond(req.url,req.method,body);
  res.setHeader('Content-Security-Policy',"default-src 'self'; connect-src 'self'; style-src 'self' 'unsafe-inline'; img-src 'self' data:; frame-ancestors 'none'");
  res.writeHead(result.status,Object.fromEntries(result.headers)).end(Buffer.from(await result.arrayBuffer()));
  }catch(e){console.error(e);res.writeHead(500).end();}
@@ -166,6 +274,8 @@ if(process.argv.includes('--preview')||schedulePreview||retryPreview){
  const {chromium}=require(process.env.PLAYWRIGHT_MODULE||'playwright');
  const browser=await chromium.launch({executablePath:process.env.TEST_BROWSER_PATH,headless:true});
  try{
+ for(const width of [1280,360])await checkManualQuality(browser,width);
+ if(!process.argv.includes('--quality-only')){
  for(const width of [1280,360]){
  review=null;run=null;prepared=null;started=0;
  const page=await browser.newPage({viewport:{width,height:900}});page.setDefaultTimeout(5500);
@@ -233,6 +343,7 @@ if(process.argv.includes('--preview')||schedulePreview||retryPreview){
    await checkHistoricalBatch(browser,width,'oldContext');
    await checkMixedRetry({browser,width,origin,respond,assistanceRequest});
    for(const single of [false,true])await checkManualRetry({browser,width,origin,respond,assistanceRequest,single,diagnostics:receiptFixture()});
+ }
  }
  }finally{await browser.close();}
 }

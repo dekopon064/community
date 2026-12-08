@@ -163,7 +163,7 @@ def program_input(c: dict[str, Any]) -> str:
 
 def process_seoul_program_job(adapter: ProgramAIAdapter, *, source_item_id: str, revision: str,
         summarize_ko: Callable, translate_ja: Callable, worker_id: str = "ingest-program-worker", lease_seconds: int = 600,
-        no_retry: bool = False) -> AiWorkerResult:
+        no_retry: bool = False, manual_quality: bool = False) -> AiWorkerResult:
     """Exactly one explicit target; never called by the existing scheduled worker."""
     try:
         UUID(source_item_id)
@@ -213,25 +213,30 @@ def process_seoul_program_job(adapter: ProgramAIAdapter, *, source_item_id: str,
         from ingest.translation_validation import validate_translation_fidelity
         content_ko = assemble_seoul_body(content_ko, c['facts'], review=review)
         stage = 'translation'
-        title_ja, content_ja, status_ja, _ = translate_ja(c["title"], content_ko, **({"review": review} if review else {}))
-        if status_ja != "success" or not isinstance(title_ja, str) or not isinstance(content_ja, str):
-            raise ValidationError('translation_result', 'missing_or_invalid')
-        draft.update(jaTitle=title_ja, ja=content_ja)
-        stage = 'japanese_validation'
-        content_ja = normalize_schedule_heading(content_ja, 'ja')
-        validate_public_body(content_ja)
-        from ingest.seoul_public_guidance import validate_public_guidance
-        summary_ja = extract_summary_section(content_ja, JA_SUMMARY_HEADER, JA_SECTION_HEADERS)
-        if review:
-            review.check_japanese(c['title'], content_ko, title_ja, content_ja)
+        if manual_quality:
+            from ingest.program_candidate_review import private_translation
+            output = private_translation(c['title'], content_ko, summary_ko, model, translate_ja)
+            metadata = None
         else:
-            validate_public_guidance(content_ja, 'ja')
-            validate_japanese_output(title_ja, content_ja, korean_source=c["title"] + "\n" + content_ko)
-            validate_translation_fidelity(c['title'], content_ko, title_ja, content_ja, seoul_grouped=True)
-        output = {"titleKo": c["title"], "summaryKo": summary_ko, "contentKo": content_ko,
-            "titleJa": title_ja, "summaryJa": summary_ja, "contentJa": content_ja, "aiModel": model}
-        stage = 'correction'
-        metadata = review.prepare(output, c['facts']) if review else None
+            title_ja, content_ja, status_ja, _ = translate_ja(c["title"], content_ko, **({"review": review} if review else {}))
+            if status_ja != "success" or not isinstance(title_ja, str) or not isinstance(content_ja, str):
+                raise ValidationError('translation_result', 'missing_or_invalid')
+            draft.update(jaTitle=title_ja, ja=content_ja)
+            stage = 'japanese_validation'
+            content_ja = normalize_schedule_heading(content_ja, 'ja')
+            validate_public_body(content_ja)
+            from ingest.seoul_public_guidance import validate_public_guidance
+            summary_ja = extract_summary_section(content_ja, JA_SUMMARY_HEADER, JA_SECTION_HEADERS)
+            if review:
+                review.check_japanese(c['title'], content_ko, title_ja, content_ja)
+            else:
+                validate_public_guidance(content_ja, 'ja')
+                validate_japanese_output(title_ja, content_ja, korean_source=c["title"] + "\n" + content_ko)
+                validate_translation_fidelity(c['title'], content_ko, title_ja, content_ja, seoul_grouped=True)
+            output = {"titleKo": c["title"], "summaryKo": summary_ko, "contentKo": content_ko,
+                "titleJa": title_ja, "summaryJa": summary_ja, "contentJa": content_ja, "aiModel": model}
+            stage = 'correction'
+            metadata = review.prepare(output, c['facts']) if review else None
         stage = 'candidate_completion'
         result = SeoulCandidateReview.finish(adapter, {**fence, "p_revision": revision}, output, metadata,
             mode='program', input_version=c['factsVersion'])
@@ -241,11 +246,6 @@ def process_seoul_program_job(adapter: ProgramAIAdapter, *, source_item_id: str,
             UUID(result["candidateId"])
         except (KeyError, TypeError, ValueError, AttributeError):
             raise RpcAmbiguous() from None
-        if no_retry:
-            from ingest.review_assistance import review_saved
-            stop=review_saved(adapter,result,c,output,metadata)
-            if stop:
-                return AiWorkerResult(status='processed',claimed=1,completed=1,quality_stop=stop)
         return AiWorkerResult(status="processed", claimed=1, completed=1)
     except (RpcAmbiguous, RpcTimeout) as exc:
         if no_retry:
