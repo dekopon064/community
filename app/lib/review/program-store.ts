@@ -25,9 +25,13 @@ export function programItem(data: unknown, id: string) {
       factsVersion: o.factsVersion, source: { name: str(source.name), title: str(source.title), url: source.url === null ? null : str(source.url), body: str(source.body) },
       facts: programFacts(o.facts), observedFacts: programFacts(o.observedFacts), status: str(o.status), aiStatus: str(o.aiStatus),
       result: { decision: str(result.decision), disposition: str(result.disposition), reasons },
-      reasonGuidance: reasons.map((code) => ({ code, text: programReasonText[code] ?? "지원하지 않는 사유입니다. 원문과 계약을 확인하고 임의로 해소하지 마세요." })),
+      participationReview: participationReview(o.participationReview), reasonGuidance: reasons.map((code) => ({ code, text: programReasonText[code] ?? "지원하지 않는 사유입니다. 원문과 계약을 확인하고 임의로 해소하지 마세요." })),
       activityReview: activityReview(o.activityReview), restoredReviewPending: o.restoredReviewPending === true, editableFields: editable, history };
   } catch { throw new ReviewFailure("unavailable"); }
+}
+function participationReview(value:unknown) {
+  if (value == null || value === "supported" || value === "review" || value === "provider_review") return value ?? null;
+  throw new ReviewFailure("unavailable");
 }
 function activityReview(v:unknown) {
   if(v===undefined)return {supported:false,confirmed:false,pending:false};
@@ -54,6 +58,10 @@ export class ProgramReviewStore {
   async get(id: string) { return programItem(await this.invoke("admin_program_detail", { p_id: id }), id); }
   async execute(id: string, command: ProgramCommand, actor: string) {
     const args: Record<string, unknown> = { p_id: id, p_revision: command.revision, p_version: command.version, p_note: command.note, p_actor: actor };
+    if (command.participationDecision) {
+      return programItem(await this.invoke("admin_save_classified_participation", {p_id:id, p_revision:command.revision,
+        p_version:command.version, p_actor:actor, p_decision:command.participationDecision}), id);
+    }
     if (command.action === "save_facts") { args.p_patch = command.patch; args.p_resolve = command.resolve; }
     if (command.periodDecision) {
       args.p_decision = command.periodDecision;

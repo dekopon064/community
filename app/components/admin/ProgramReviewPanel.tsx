@@ -74,13 +74,17 @@ export default function ProgramReviewPanel({id,onBlocked,onResult,onFactOpened}:
  const [operationBusy,setBusy]=useState(true),[error,setError]=useState(""),[notice,setNotice]=useState(""),[note,setNote]=useState(""),[excludeNote,setExcludeNote]=useState("");
  const [resolve,setResolve]=useState<string[]>([]),[confirm,setConfirm]=useState(false);
  const heading=useRef<HTMLHeadingElement>(null),message=useRef<HTMLDivElement>(null),sending=useRef(false),pendingRequest=useRef<{key:string;id:string}|null>(null);
- const [classificationBlocked,setClassificationBlocked]=useState(false),[classificationActive,setClassificationActive]=useState(false);
+ const [classificationBlocked,setClassificationBlocked]=useState(false),[savedClassification,setClassificationActive]=useState(false);
+ const [participant,setParticipant]=useState(false),[verifySave,setVerifySave]=useState(false);
+ const participation=item?.status==="open" ? item.participationReview : null;
+ const classificationActive=savedClassification||Boolean(participation);
  const activityFilters=Boolean(item?.filterInfo&&item.result.reasons.some(code=>['activity_location_unknown','delivery_mode_unknown'].includes(code)));
  const dateCodes = item?.result.reasons.filter(r=>periodReasons.includes(r)) ?? [];
  const dateReview = Boolean(dateCodes.length && item?.status==="open" && item.editableFields.includes("periods") && !item.restoredReviewPending && !item.result.reasons.includes("ai_recheck_requested"));
  // Reasons represented by an already saved filter only need the filter panel.
  const reviewReasons = item?.reasonGuidance.filter(({ code }) => {
-  if (dateReview && dateCodes.includes(code)) return false;
+  if (participation && code==="program_purpose_unconfirmed") return false;
+  if (dateReview && !classificationActive && dateCodes.includes(code)) return false;
   if (!activityFilters || !item.filterInfo) return true;
   if (code === "delivery_mode_unknown") return item.filterInfo.missing.includes("delivery");
   if (code === "activity_location_unknown") return item.filterInfo.missing.includes("location");
@@ -91,14 +95,14 @@ export default function ProgramReviewPanel({id,onBlocked,onResult,onFactOpened}:
  const dateDraft = Boolean(dateReview && item && draft && JSON.stringify(draft.periods)!==JSON.stringify(item.facts.periods));
  const otherDraft = Boolean(item && draft && Object.keys(programPatch(item.facts,draft,item.editableFields)).some(k=>k!=="periods"));
  const busy=operationBusy||filterBlocked||classificationBlocked;
- const unsaved=dirty||factEditing||Boolean(note||excludeNote||resolve.length);
+ const unsaved=participant||dirty||factEditing||Boolean(note||excludeNote||resolve.length);
  const processed=item?.status!=="open";
  const session = draft && item?.result.reasons.includes("ai_recheck_requested")
    && item.editableFields.includes("description") && item.editableFields.includes("conditions") ? sessionDecision(draft) : null;
  function moveToField(key:string){if(activityFilters&&['delivery_mode','activity_region','activity_evidence'].includes(key)){const field=document.getElementById(key==='delivery_mode'?'review-filter-delivery':'review-filter-location');focus(field?.querySelector<HTMLElement>('select,input,button')??field);return;}const input=document.getElementById(`program-${key}`);if(input){const optional=input.closest<HTMLDetailsElement>('[data-optional-review-input]');if(optional)optional.open=true;focus(input);return;}const button=document.querySelector<HTMLButtonElement>(`[data-edit-program="${key}"]`);if(button&&!button.disabled){button.closest('details')?.setAttribute('open','');button.click();requestAnimationFrame(()=>{const input=document.getElementById(`program-saved-${key}`);const optional=input?.closest<HTMLDetailsElement>('[data-optional-review-input]');if(optional)optional.open=true;focus(input);});}}
  useEffect(()=>{onBlocked(busy||unsaved||confirm);return()=>onBlocked(false);},[busy,unsaved,confirm,onBlocked]);
  useEffect(()=>{if(!unsaved)return;const warn=(event:BeforeUnloadEvent)=>{event.preventDefault();event.returnValue="";};window.addEventListener("beforeunload",warn);return()=>window.removeEventListener("beforeunload",warn);},[unsaved]);
- function accept(next:Item){setItem(next);setDraft(structuredClone(next.facts));setNote("");setExcludeNote("");setResolve([]);setConfirm(false);}
+ function accept(next:Item){setParticipant(false);setVerifySave(false);setItem(next);setDraft(structuredClone(next.facts));setNote("");setExcludeNote("");setResolve([]);setConfirm(false);}
  useEffect(()=>{const controller=new AbortController();request(id,undefined,controller.signal).then(next=>{accept(next);setError("");}).catch(e=>{if(!controller.signal.aborted)setError(e instanceof Failure?e.message:"unavailable");}).finally(()=>{if(!controller.signal.aborted)setBusy(false);});return()=>controller.abort();},[id]);
  const loadedId=item?.id;
  useEffect(()=>{if(loadedId){if(onFactOpened)onFactOpened(loadedId,heading.current);else focus(heading.current);}},[loadedId,onFactOpened]);
@@ -106,16 +110,43 @@ export default function ProgramReviewPanel({id,onBlocked,onResult,onFactOpened}:
  async function submit(command:ProgramCommand & {reasonCode?:QuickReason;requestId?:string}){if(sending.current)return;sending.current=true;setBusy(true);setError("");setNotice("");
  try{if(command.action==="exclude"){const key=JSON.stringify(command);if(pendingRequest.current?.key!==key)pendingRequest.current={key,id:crypto.randomUUID()};command={...command,requestId:pendingRequest.current.id};}
  const next=await request(id,command);accept(next);onResult(next);setNotice(command.action==="exclude"?"제외했습니다. 제외 시각부터 72시간 이내에 휴지통에서 복구할 수 있습니다.":command.periodDecision==="hold"?"기간 판단을 보류했습니다. 사실 확인에 남아 있습니다.":next.aiStatus==="queued"?"사실을 저장했습니다. AI 작업 대기로 이동했습니다.":"사실을 저장하고 다시 평가했습니다.");}
- catch(e){setError(e instanceof Failure?e.message:"unavailable");setConfirm(false);}finally{sending.current=false;setBusy(false);}}
- async function reload(preserve=false){if(sending.current)return;setBusy(true);setError("");try{const next=await request(id);if(preserve&&item&&draft){if(next.revision!==item.revision){setError("conflict");setNotice("원문 버전이 달라 입력을 유지했습니다. 최신 내용으로 교체하기 전에 입력을 확인해 주세요.");return;}setDraft(preserveProgramDraft(item.facts,draft,next.facts,item.editableFields));setItem(next);setNotice("최신 상태를 읽기로 확인했습니다. 입력은 유지하며 저장 요청은 보내지 않았습니다.");}else{accept(next);setNotice("");}}catch(e){setError(e instanceof Failure?e.message:"unavailable");}finally{setBusy(false);}}
+ catch(e){if(command.participationDecision)setVerifySave(true);setError(e instanceof Failure?e.message:"unavailable");setConfirm(false);}finally{sending.current=false;setBusy(false);}}
+ async function reload(preserve=false) {
+   if(sending.current)return;
+   setBusy(true);setError("");
+   try {
+     const next=await request(id);
+     if(preserve&&item&&draft){
+       if(next.revision!==item.revision){
+         setError("원문 버전이 달라 입력을 유지했습니다. 최신 내용으로 교체하기 전에 입력을 확인해 주세요.");
+         return;
+       }
+       if(verifySave && next.version!==item.version && next.status==="open" && next.participationReview){
+         setError("저장 버전이 달라 입력을 유지했습니다. 최신 내용을 불러온 뒤 원문을 다시 확인해 주세요.");
+         return;
+       }
+       setVerifySave(false);
+       if(verifySave && !next.participationReview){setParticipant(false);onResult(next);}
+       setDraft(preserveProgramDraft(item.facts,draft,next.facts,item.editableFields));
+       setItem(next);
+       setNotice("최신 상태를 읽기로 확인했습니다. 입력은 유지하며 저장 요청은 보내지 않았습니다.");
+     }else{
+       accept(next);
+       if(verifySave)onResult(next);
+       setNotice("");
+     }
+   }catch(e){setError(e instanceof Failure?e.message:"unavailable");}
+   finally{setBusy(false);}
+ }
  const flagReasons=item?[...new Set([...item.facts.missing as string[],...item.facts.conflicts as string[]])].filter(code=>!(dateReview && dateCodes.includes(code))).filter(code=>reasonPatchFields[code]?.some(k=>item.editableFields.includes(k))):[];
  return <section aria-label="서울 예약 사실 검토" aria-busy={busy}>
  {(error||notice)&&<div ref={message} role={error?"alert":"status"} tabIndex={-1} className="mb-6 scroll-mt-36 border-y border-info-rule py-4 leading-7"><p className={error?"text-info-status":"text-info-body"}>{error?failureText[error]??error:notice}</p>
- {error&&<div className="mt-3 flex flex-wrap gap-3">{(unsaved&&!dateDraft)&&<button type="button" className={secondaryButton} disabled={operationBusy||filterBlocked||classificationBlocked||factEditing} onClick={()=>void reload(true)}>입력을 유지하고 저장 상태 확인</button>}<button type="button" className={secondaryButton} disabled={operationBusy||filterBlocked||classificationBlocked||factEditing} onClick={()=>void reload()}>{(unsaved)?"입력을 버리고 최신 내용 불러오기":"최신 내용 다시 확인"}</button>{["signed_out","forbidden"].includes(error)&&<Link prefetch={false} href="/ko/login?next=%2Fko%2Fadmin" className={secondaryButton}>로그인 상태 확인</Link>}</div>}</div>}
+ {error&&<div className="mt-3 flex flex-wrap gap-3">{((unsaved||verifySave)&&!dateDraft)&&<button type="button" className={secondaryButton} disabled={operationBusy||filterBlocked||classificationBlocked||factEditing} onClick={()=>void reload(true)}>{verifySave?"최신 저장 상태 확인":"입력을 유지하고 저장 상태 확인"}</button>}<button type="button" className={secondaryButton} disabled={operationBusy||filterBlocked||classificationBlocked||factEditing} onClick={()=>void reload()}>{(unsaved)?"입력을 버리고 최신 내용 불러오기":"최신 내용 다시 확인"}</button>{["signed_out","forbidden"].includes(error)&&<Link prefetch={false} href="/ko/login?next=%2Fko%2Fadmin" className={secondaryButton}>로그인 상태 확인</Link>}</div>}</div>}
  {!item?<p role="status" className="py-6 text-info-muted">{busy?"서울 예약 항목을 불러오는 중입니다.":"항목을 불러오지 못했습니다."}</p>:<>
  <header className="border-b border-info-rule pb-5"><h2 ref={heading} data-fact-heading tabIndex={-1} className="scroll-mt-36 break-keep text-2xl font-bold leading-snug">{item.source.title}</h2><p className="mt-3 text-info-status">서울 공공서비스예약 · {statusText[item.status]}</p></header>
  <ClassificationPanel
   compactReference
+  sourceFactPending={Boolean(participation)}
   sourceReasonLabel={code=>programReasonText[code]??item.reasonGuidance.find(r=>r.code===code)?.text??"추가 확인이 필요한 항목입니다"}
   key={id+item.version}
   id={id}
@@ -143,18 +174,31 @@ export default function ProgramReviewPanel({id,onBlocked,onResult,onFactOpened}:
        onClick={()=>moveToField("description")}>직접 수정</button>
      <p>보류하려면 재검토 상태를 유지하세요. 적용한 확인값은 사실 저장 후 다음 작업에 사용됩니다.</p>
    </section>}
+   {participation && <section className="my-5 space-y-3" aria-label="프로그램 참여 대상">
+     {participation==="supported" ? <p>저장된 신청 주체와 원문에서 참가자 모집이 확인됩니다.</p>
+       : <><h3 className="font-bold">이 공고에서 모집하는 사람은 체험 참가자인가요, 진행할 강사인가요?</h3>
+         <p>신청 주체 · {displayProgramValue("application_actor",item.facts.application_actor)}</p>
+         <p className="border-l-2 pl-3">원문 제목 · {item.source.title}</p>
+         <details><summary>모집 안내 원문 보기</summary><blockquote className="whitespace-pre-wrap">{item.source.title}{"\n"}{item.source.body}</blockquote></details>
+         {participation==="provider_review" ? <p>강사·운영기관 모집 근거가 있습니다. 원문에서 확인한 뒤 아래 제외 절차를 이용하거나 사람 검토에 남겨 주세요.</p>
+           : <label className="block"><input type="checkbox" checked={participant} disabled={busy||verifySave||confirm} onChange={e=>setParticipant(e.target.checked)}/> 원문에서 참가자·수강생 모집을 확인했습니다</label>}</>}
+     {participation!=="provider_review" && <button type="button" className={primaryButton}
+       disabled={busy||verifySave||confirm||dirty||factEditing||Boolean(note||excludeNote||resolve.length)||participation==="review"&&!participant}
+       onClick={()=>void submit({action:"save_facts",revision:item.revision,version:item.version,note:"",patch:{},resolve:[],participationDecision:participation==="supported"?"evidence":"participant"})}>사실 저장·재평가</button>}
+     {verifySave&&<p role="status">저장 결과를 다시 확인해 주세요. 최신 상태 조회는 저장을 실행하지 않습니다.</p>}
+   </section>}
    <ReviewReasonList>
      {reviewReasons.map(({code,text})=>{
       const shownInFilters=activityFilters&&["activity_location_unknown","delivery_mode_unknown"].includes(code);
       const fields=(reasonPatchFields[code]??[]).filter(k=>item.editableFields.includes(k));
       return <li key={code} className="py-4">
        <p className="font-semibold leading-7">{text}</p>
-       {!shownInFilters && (fields.length ? (
+       {!shownInFilters && (!classificationActive && fields.length ? (
         <p className="mt-2 flex flex-wrap gap-x-4 gap-y-2 text-sm leading-6">
          {fields.map(k=><a key={k} href={k==="periods"?"#program-periods":"#program-"+k} onClick={e=>{e.preventDefault();moveToField(k);}} className="min-h-11 py-2 underline underline-offset-4">{k==="periods"?"신청·운영 기간":programLabels[k as ProgramField]} 입력</a>)}
         </p>
        ) : code!=="restored_review_pending"&&code!=="ai_recheck_requested"&&(
-        <p className="mt-2 text-sm leading-6 text-info-muted">현재 입력으로 해결할 수 없는 사유입니다. 원문과 별도 확인이 필요합니다.</p>
+        <p className="mt-2 text-sm leading-6 text-info-muted">{classificationActive ? "저장된 분류와 원문을 대조해 주세요." : "현재 입력으로 해결할 수 없는 사유입니다. 원문과 별도 확인이 필요합니다."}</p>
        ))}
       </li>;
      })}

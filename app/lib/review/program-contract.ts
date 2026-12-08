@@ -8,7 +8,7 @@ export type ProgramFacts = Record<ProgramField, string | string[] | Record<strin
 export type Period = { raw: string | null; value: string | null; status: string; precision: string | null };
 export const periodReasons = ["body_period_needs_confirmation", "body_api_period_conflict", "date_weekday_conflict", "invalid_body_date", "period_missing_or_unparsed", "period_order_conflict"];
 export type PeriodDecision = "keep" | "edit" | "hold";
-export type ProgramCommand = { action: "save_facts" | "exclude"; revision: string; version: string; note: string; patch?: Partial<ProgramFacts>; resolve?: string[]; confirmRestored?: true; periodDecision?: PeriodDecision };
+export type ProgramCommand = { action: "save_facts" | "exclude"; revision: string; version: string; note: string; patch?: Partial<ProgramFacts>; resolve?: string[]; confirmRestored?: true; periodDecision?: PeriodDecision; participationDecision?: "evidence" | "participant" };
 export const programReasonText: Record<string, string> = {
   event_cancelled: "취소된 행사입니다. 현재 공식 안내와 저장된 행사 상태를 확인해 주세요.",
   event_ended: "종료된 행사입니다. 현재 공식 안내와 저장된 행사 일정을 확인해 주세요.",
@@ -85,13 +85,17 @@ export function programFacts(input: unknown): ProgramFacts {
 }
 export function programCommand(input: unknown): ProgramCommand {
   const obj = object(input); const action = obj.action;
-  const keys = action === "save_facts" ? ["action", "revision", "version", "note", "patch", "resolve", "periodDecision", ...(obj.confirmRestored === true ? ["confirmRestored"] : [])] : ["action", "revision", "version", "note"];
+  const keys = action === "save_facts" ? ["action", "revision", "version", "note", "patch", "resolve", "periodDecision", "participationDecision", ...(obj.confirmRestored === true ? ["confirmRestored"] : [])] : ["action", "revision", "version", "note"];
   if (!["save_facts", "exclude"].includes(String(action)) || Object.keys(obj).some((k) => !keys.includes(k))) throw new ReviewFailure("invalid_input");
   const revision = text(obj.revision, 64), version = text(obj.version, 64), note = text(obj.note, 4000).trim();
   if (!/^[a-f0-9]{64}$/.test(revision) || !/^[a-f0-9]{64}$/.test(version) || action === "exclude" && !note) throw new ReviewFailure("invalid_input");
   const command: ProgramCommand = { action: action as ProgramCommand["action"], revision, version, note, ...(obj.confirmRestored === true ? { confirmRestored: true } : {}) };
   if (action === "save_facts") {
     const patch = object(obj.patch);
+    if ("participationDecision" in obj) {
+      if ((obj.participationDecision !== "evidence" && obj.participationDecision !== "participant") || Object.keys(patch).length || note || obj.confirmRestored || obj.periodDecision || !Array.isArray(obj.resolve) || obj.resolve.length) throw new ReviewFailure("invalid_input");
+      return {...command, participationDecision: obj.participationDecision};
+    }
     if ((!Object.keys(patch).length && obj.confirmRestored !== true) || Object.keys(patch).some((k) => !(patchFields as readonly string[]).includes(k))) throw new ReviewFailure("invalid_input");
     command.patch = Object.fromEntries(Object.entries(patch).map(([k, v]) => [k, value(k, v)]));
     command.resolve = strings(obj.resolve, 30);

@@ -54,7 +54,7 @@ function FestivalAnswer({field,value,disabled,onChange}:{field:ReturnType<typeof
   </fieldset>;
 }
 
-export default function ClassificationPanel({id,disabled,onBlocked,onActive,onSaved,reference,overview,sourceReasonLabel,compactReference=false,festival,portal,onFestivalQueued,onFestivalSaveTarget}:{onFestivalSaveTarget?:(id:string|null)=>void;onFestivalQueued?:()=>void;portal?:PortalContext;festival?:FestivalEvidence;id:string;disabled:boolean;onBlocked:(v:boolean)=>void;onActive:(v:boolean)=>void;onSaved?:()=>Promise<void>;reference?:ReactNode;overview?:ReactNode;sourceReasonLabel?:(code:string)=>string;compactReference?:boolean}) {
+export default function ClassificationPanel({id,disabled,onBlocked,onActive,onSaved,reference,overview,sourceReasonLabel,sourceFactPending=false,compactReference=false,festival,portal,onFestivalQueued,onFestivalSaveTarget}:{sourceFactPending?:boolean;onFestivalSaveTarget?:(id:string|null)=>void;onFestivalQueued?:()=>void;portal?:PortalContext;festival?:FestivalEvidence;id:string;disabled:boolean;onBlocked:(v:boolean)=>void;onActive:(v:boolean)=>void;onSaved?:()=>Promise<void>;reference?:ReactNode;overview?:ReactNode;sourceReasonLabel?:(code:string)=>string;compactReference?:boolean}) {
   const[item,setItem]=useState<ClassificationDetail|null>(null),[facts,setFacts]=useState<Facts|null>(null),[filters,setFilters]=useState<ContentFilters|null>(null);
   const advice=useAdvice<Offer>('facts',id,item?.version??'');
   const[opened,setOpened]=useState(false),[busy,setBusy]=useState(false),[error,setError]=useState(''),[notice,setNotice]=useState(''),[note,setNote]=useState('');
@@ -226,7 +226,7 @@ export default function ClassificationPanel({id,disabled,onBlocked,onActive,onSa
     </>}
     <div className="flex flex-wrap items-center justify-between gap-3"><p className="font-semibold">카테고리: {item.category?categories[item.category]:item.suggestedCategory?'행사 (공식 축제 목록 기본값)':'분류 확인 필요'}</p><button type="button" className={secondaryButton} disabled={disabled||busy||festivalDirty||publicOpened||rowEditing||!item.editable||opened&&dirty} onClick={()=>{setOpened(v=>!v);setError('');appliedAttempt.current=null;}}>{opened?'분류 변경 닫기':item.active?'분류·필수값 다시 확인':'분류 변경'}</button></div>
     {!item.editable&&<p className="mt-2 text-sm text-info-muted">처리 중이거나 제외된 항목입니다. 기존 처리 상태를 먼저 확인해 주세요.</p>}
-    {item.active&&!opened&&<p className="mt-3 leading-7 text-info-body">{item.ready?'새 분류의 사실·필터 확인을 마쳤습니다. 후보 처리는 별도 실행입니다.':portal&&source&&!missing.length?null:'새 분류에 남은 확인사항이 있습니다. 분류·필수값을 다시 확인해 주세요.'}</p>}
+    {item.active&&!opened&&<p className="mt-3 leading-7 text-info-body">{item.ready?'새 분류의 사실·필터 확인을 마쳤습니다. 후보 처리는 별도 실행입니다.':(portal&&source||sourceFactPending)&&!missing.length?null:'새 분류에 남은 확인사항이 있습니다. 분류·필수값을 다시 확인해 주세요.'}</p>}
     {opened&&<div className="mt-5 space-y-6">
       <label className="block font-semibold">{mode==='initial'?'카테고리 확정':mode==='confirm'?'현재 카테고리 확인':'변경할 카테고리'}<select id="classification-category" className={fieldClass} value={facts.category} disabled={busy||uncertain||rowEdit!==null||Boolean(source&&pending)} form={`classification-form-${id}`} required onChange={e=>{
         const category=e.target.value as Category;
