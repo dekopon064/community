@@ -49,9 +49,10 @@ const instance='22000000-0000-4000-8000-000000000002';
 const css=(await require('postcss')([require('@tailwindcss/postcss')({base:root})]).process(await readFile(path.join(root,'app/globals.css'),'utf8'),{from:path.join(root,'app/globals.css')})).css;
 const schedulePreview=process.argv.includes('--schedule-preview');
 const retryPreview=process.argv.includes('--retry-preview');
+const batchPreview=process.argv.includes('--candidate-batch-preview');
 const patchPreview=process.argv.includes('--quality-patch-preview');
 const qualityPreview=patchPreview||process.argv.includes('--quality-preview');
-const origin=patchPreview?'http://127.0.0.1:4541':qualityPreview?'http://127.0.0.1:4539':retryPreview?'http://127.0.0.1:4526':schedulePreview?'http://127.0.0.1:4512':'http://127.0.0.1:4432';
+const origin=batchPreview?'http://127.0.0.1:4551':patchPreview?'http://127.0.0.1:4541':qualityPreview?'http://127.0.0.1:4539':retryPreview?'http://127.0.0.1:4526':schedulePreview?'http://127.0.0.1:4512':'http://127.0.0.1:4432';
 async function respond(u,method,body){
  const url=new URL(u,origin),p=url.pathname;
  const req=new Request(url,{method,headers:{origin,'Content-Type':'application/json'},...(method==='POST'?{body}:{})});
@@ -129,6 +130,100 @@ function manualQualityFixture(){
  }};
 }
 
+function batchFixture(){
+ const items=Array.from({length:27},(_,i)=>{
+   const detail=structuredClone(workshop);
+   detail.id='b0000000-0000-4000-8000-'+String(i+1).padStart(12,'0');
+   detail.content.titleKo='[합성] 후보 '+String(i+1).padStart(2,'0');
+   detail.source.name='seoul_culture_portal';
+   const row={id:detail.id,title:detail.content.titleKo,version:detail.version,sourceName:detail.source.name,status:'pending',reasons:[],
+     quality:[0,1,25,26].includes(i)?'ready':i===2?'incomplete':i===3?'unknown':'complete',fact:false,manual:false,style:false};
+   return {row,detail,result:[]};
+ });
+ let selection=[],steps=[],latest=null,individual=null,prepares=0,checks=0;
+ const db={async rpc(name,args){
+   let data;
+   const item=items.find(it=>it.row.id===args.p_id);
+   if(name==='quality_batch_catalog')data=items.map(it=>it.row);
+   else if(name==='quality_batch_prepare'){
+     prepares++;selection=args.p_items;steps=selection.map(r=>({...r,state:'waiting'}));data=true;
+   }else if(name==='assistance_quality_prepare'){
+     data=item?.row.quality==='ready'&&item.row.version===args.p_version;
+     if(data)individual={run:args.p_run,item};
+   }else if(name==='quality_batch_status')data=steps;
+   else if(name==='admin_review_list')data=items.slice(args.p_offset,args.p_offset+25).map(it=>it.row);
+   else if(name==='admin_review_detail')data=item.detail;
+   else if(name==='assistance_read')data=item.row.quality==='ready'?{startAllowed:true,started:false,result:null}:{started:true,result:item.result};
+   else return rpc.rpc(name,args);
+   return {data,error:null};
+ }};
+ const dependencies={...deps,client:()=>db,store:()=>new DatabaseReviewStore(db)};
+ return {items,get checks(){return checks;},get prepares(){return prepares;},async reply(url,method,body){
+   const req=new Request(url,{method,headers:{origin,'Content-Type':'application/json'},...(method==='POST'?{body}:{})});
+   if(url.pathname==='/api/admin/review-assistance'&&(['quality','quality_batch'].includes(url.searchParams.get('kind'))||method==='POST'&&['quality_batch','quality_retry'].includes(JSON.parse(body).kind)))return assistanceRequest(req,dependencies);
+   if(url.pathname==='/api/admin/review'&&url.searchParams.get('kind')==='candidates')return listReviews(req,dependencies);
+   if(url.pathname.startsWith('/api/admin/review/candidates/'))return reviewDetail(req,'candidates',url.pathname.split('/').pop(),dependencies);
+   if(url.pathname==='/fixture-pc/run'){
+     if(grant.command.kind==='quality_retry'){
+       assert.equal(grant.requestId,individual?.run);
+       individual.item.row.quality='complete';individual.item.result=[];individual=null;checks++;
+       latest={requestId:grant.requestId,command:grant.command,state:'completed',code:'completed',counts:{completed:1}};
+       return json({busy:false,run:latest});
+     }
+     assert.equal(grant.command.kind,'quality_batch');
+     latest={requestId:grant.requestId,command:grant.command,state:'running',code:'running',counts:{}};
+     steps[0].state='checking';
+     return json({busy:true,run:latest});
+   }
+   if(url.pathname==='/fixture-pc/status'){
+     if(latest?.state==='running'){
+       for(const s of steps){
+         const item=items.find(i=>i.row.id===s.id);checks++;
+         const fact=item===items[26];s.state='completed';item.row.quality='complete';item.row.fact=fact;
+         item.row.style=!fact;item.result=quality.filter(f=>f.kind===(fact?'fact':'style'));
+       }
+       latest={...latest,state:'completed',code:'completed',counts:{completed:steps.length}};
+     }
+     return json({busy:false,run:latest});
+   }
+   return null;
+ }};
+}
+
+async function checkBatch(browser,width){
+ const fixture=batchFixture(),page=await browser.newPage({viewport:{width,height:820}});
+ try{
+   await page.route('**/*',async route=>{
+     const req=route.request(),url=new URL(req.url());if(url.origin!==origin)return route.abort();
+     const reply=await fixture.reply(url,req.method(),req.postData())??await respond(req.url(),req.method(),req.postData());
+     await route.fulfill({status:reply.status,body:Buffer.from(await reply.arrayBuffer()),headers:Object.fromEntries(reply.headers)});
+   });
+   const btn=name=>page.getByRole('button',{name,exact:true});
+   await page.goto(origin);await btn('AI 결과 후보 검토').click();
+   const master=page.getByRole('checkbox',{name:'모든 페이지의 점검 전 후보 전체 선택'});
+   await master.check();assert.ok(await btn('선택한 4건 AI 점검').isDisabled());
+   await btn('PC 연결').click();await page.getByText('PC 연결됨',{exact:true}).waitFor();
+   await btn('다음 목록').click();
+   await page.getByRole('checkbox',{name:'[합성] 후보 26 점검 대상으로 선택',exact:true}).uncheck();
+   assert.equal(fixture.checks,0);assert.equal(fixture.prepares,0);
+   assert.ok(await master.evaluate(el=>el.indeterminate));
+   await btn('선택한 3건 AI 점검').evaluate(el=>{el.click();el.click();});
+   await page.getByText('후보 AI 점검 중',{exact:true}).waitFor();
+   await page.getByText(/후보 27 · 점검 완료 · 사실 차이/).waitFor();
+   assert.equal(fixture.checks,3);assert.equal(fixture.prepares,1);
+   assert.equal(fixture.items[25].row.quality,'ready');
+   await page.getByRole('checkbox',{name:'사실 차이 있는 글부터 보기'}).check();
+   const first=page.getByRole('complementary').getByRole('button',{name:/^\[합성\] 후보/}).first();
+   assert.ok((await first.innerText()).includes('후보 27'));await first.click();
+   const panel=page.getByRole('region',{name:'후보 품질 검수'});
+   await panel.getByText(/세미나가 빠졌습니다/).first().waitFor();
+   assert.ok(await panel.evaluate(el=>el.contains(document.activeElement)));
+   assert.equal(await page.evaluate(()=>document.documentElement.scrollWidth<=innerWidth),true);
+   await btn('점검 상태 다시 확인').click();assert.equal(fixture.checks,3);
+   console.log('PASS '+width+'px batch across 27 rows, disconnected selection, 4 selected minus one, one dispatch, 3 quality checks, per-item progress, factual candidate first');
+ }finally{await page.close();}
+}
+
 async function checkManualQuality(browser,width){
  const fixture=manualQualityFixture(),page=await browser.newPage({viewport:{width,height:820}});
  try{
@@ -186,8 +281,8 @@ async function checkManualQuality(browser,width){
  }finally{await page.close();}
 }
 
-if(process.argv.includes('--preview')||schedulePreview||retryPreview||qualityPreview){
- const manual=qualityPreview?manualQualityFixture():null;
+if(batchPreview||process.argv.includes('--preview')||schedulePreview||retryPreview||qualityPreview){
+ const manual=batchPreview?batchFixture():qualityPreview?manualQualityFixture():null;
  const historical=schedulePreview?historicalFixture(true):null;
  const retry=retryPreview?mixedRetryFixture(assistanceRequest):null;
  const server=createServer(async(req,res)=>{
@@ -274,6 +369,7 @@ if(process.argv.includes('--preview')||schedulePreview||retryPreview||qualityPre
  const {chromium}=require(process.env.PLAYWRIGHT_MODULE||'playwright');
  const browser=await chromium.launch({executablePath:process.env.TEST_BROWSER_PATH,headless:true});
  try{
+ for(const width of [1280,360])await checkBatch(browser,width);
  for(const width of [1280,360])await checkManualQuality(browser,width);
  if(!process.argv.includes('--quality-only')){
  for(const width of [1280,360]){

@@ -23,6 +23,11 @@ export async function assistanceRequest(request:Request,deps:{authorize:()=>Prom
     const input=(id:string)=>rpc<RawInput|null>('assistance_fact_input',{p_id:id});
     const read=(kind:string,id:string,version:string)=>rpc<Receipt|null>('assistance_read',{p_kind:kind,p_id:id,p_version:version});
     if(request.method==='GET'){
+      if(kind==='quality_batch'){
+        const run=qs.get('run');
+        if(run!==null&&!jobUuid.test(run))throw new ReviewFailure('invalid_input');
+        return json(run?await rpc('quality_batch_status',{p_run:run}):await rpc('quality_batch_catalog',{}));
+      }
       if(kind==='translation_retry'){
         const run=qs.get('run');
         if(run!==null&&!jobUuid.test(run))throw new ReviewFailure('invalid_input');
@@ -56,6 +61,15 @@ export async function assistanceRequest(request:Request,deps:{authorize:()=>Prom
     if(request.method!=='POST'||!isSameOriginPost(request))return privateResponse(Response.json({code:'wrong_origin'},{status:403}));
     const body=await request.json().catch(()=>null);
     if(!body||typeof body!=='object')throw new ReviewFailure('invalid_input');
+    if(body.kind==='quality_batch'){
+      const {run,items}=body;
+      if(typeof run!=='string'||!jobUuid.test(run)||!Array.isArray(items)||!items.length||items.length>5000||
+        items.some(i=>!i||typeof i.id!=='string'||!jobUuid.test(i.id)||typeof i.version!=='string'||!/^[a-f0-9]{64}$/.test(i.version))||
+        new Set(items.map(i=>i.id)).size!==items.length)throw new ReviewFailure('invalid_input');
+      const selected=items.map(i=>({id:i.id,version:i.version,title:typeof i.title==='string'?i.title.slice(0,250):''}));
+      if(await rpc('quality_batch_prepare',{p_run:run,p_items:selected})!==true)throw new ReviewFailure('conflict');
+      return json({run});
+    }
     if(body.kind==='translation_retry'){
       const {run,items}=body;
       if(!jobUuid.test(run)||!Array.isArray(items)||!items.length||items.length>5000||

@@ -133,6 +133,9 @@ def verify(name):
     sql(next(M.glob('*_manual_candidate_quality.sql')).read_text(encoding='utf-8'))
     from test_manual_candidate_quality import verify_rink
     verify_rink(sql)
+    sql(next(M.glob('*_candidate_quality_batch.sql')).read_text(encoding='utf-8'))
+    from test_candidate_quality_batch import verify_batch
+    verify_batch(sql)
     assert valid(quote)=='t'
     for unsafe in ('token-secret','010-1234-5678','공연'*33):
         assert valid({**quote,'koExcerpt':unsafe})=='f'

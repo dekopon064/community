@@ -49,6 +49,10 @@ class ExistingWorkers:
         from ingest.review_assistance import run_facts
         return run_facts(request_id,self._program_db(),self._plan_provider,self.progress)
 
+    def quality_batch(self, request_id):
+        from ingest.review_assistance import check_candidate_batch
+        return check_candidate_batch(self._program_db(), self._plan_provider, request_id, self.progress)
+
     def quality_retry(self, request_id):
         from ingest.review_assistance import retry_quality
         return retry_quality(self._program_db(), self._plan_provider, request_id)

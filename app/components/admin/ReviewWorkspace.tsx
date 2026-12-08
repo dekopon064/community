@@ -21,6 +21,7 @@ import LocationResearchPanel from "./LocationResearchPanel";
 import MySeoulReviewPanel from "./MySeoulReviewPanel";
 import { myseoulGuidance } from "@/app/lib/review/myseoul-contract";
 import AiQueuePanel from "./AiQueuePanel";
+import CandidateBatchList from './CandidateBatchList';
 import PcWorkerPanel,{PcWorkerProvider,PcAiRunPanel,QualityRetryControl} from './PcWorkerPanel';
 import type {AiReview} from '@/app/lib/review/ai-review';
 import type {SuitabilityRow} from '@/app/lib/review/suitability';
@@ -99,6 +100,7 @@ export default function ReviewWorkspace() {
   const [nextIndex, setNextIndex] = useState<number | null>(null);
   const listGeneration = useRef(0);
   const silentSave = useRef(false);
+  const requestedQuality = useRef<string|null>(null);
   const completedAction = useRef<string | null>(null);
   type CandidateAction = Extract<ReviewCommand, { action: "save_candidate" | "publish" | "reject" }>;
   const uncertainAction = useRef<CandidateAction | null>(null);
@@ -174,7 +176,11 @@ export default function ReviewWorkspace() {
 
   // Move focus with the task, especially when the mobile detail is below the list.
   useEffect(() => { if (item?.kind === "facts") factOpened(item.id, detailHeading.current);
-    else if (item && !silentSave.current) focusTask(detailHeading.current);
+    else if (item && !silentSave.current) {
+      const quality = requestedQuality.current===item.id ? workspace.current?.querySelector<HTMLElement>('section[aria-label="후보 품질 검수"]') : null;
+      requestedQuality.current=null;
+      focusTask(quality??detailHeading.current);
+    }
   }, [item, factOpened]);
   useEffect(() => { if (error) focusTask(errorMessageBox.current); else if (notice && !silentSave.current) focusTask(resultMessage.current); }, [error, notice]);
   useEffect(() => { if (confirmation) focusTask(confirmationBox.current); }, [confirmation]);
@@ -185,7 +191,7 @@ export default function ReviewWorkspace() {
     setImageSelection(next.kind === "candidates" && next.image ? { mode: next.image.mode, url: next.image.url } : null);
     setNote(""); setChangeNote(""); setConfirmation(null); setErrors({});
   }
-  async function select(id: string, source?: string) {
+  async function select(id: string, source?: string, focusQuality=false) {
     if (busy || dirty || confirmation || kind === "ai" || kind === "trash") return;
     const sourceName = source ?? list.find(row => row.id === id)?.sourceName;
     requestedFact.current = kind === "facts" ? id : null;
@@ -202,7 +208,9 @@ export default function ReviewWorkspace() {
     try {
       const data = await call(reviewDetailPath(detailKind, id, sourceName ?? "") + detailQuery);
       if (source && (data.item?.id !== id || data.item?.source?.name !== source)) throw new RequestFailure("unavailable");
+      requestedQuality.current=focusQuality?id:null;
       accept(data.item);
+
     }
     catch (e) { setError(e instanceof RequestFailure ? e.code : "unavailable"); }
     finally { setBusy(false); }
@@ -322,6 +330,21 @@ export default function ReviewWorkspace() {
   const errorMessage = error === "candidate_result_unknown" ? "최신 조회로 처리 결과를 확인하지 못했습니다. 입력은 유지했습니다." : error ? publishedMode && error === "program_unavailable" ? "현재 수집원 권한 또는 공개 상태로 본문을 수정할 수 없습니다. 입력은 유지했습니다." : failureText[error] ?? failureText.unavailable : "";
   const source = item ? sourceLink(item.source.url) : null;
 
+  const ordinaryList=<>
+        {!list.length && !error && (kind !== "candidates" || candidateTotal === 0) && <p className="py-6 leading-7 text-info-muted">현재 검토할 항목이 없습니다. 새 항목이 준비되면 이 목록에서 확인할 수 있습니다.</p>}
+        <ul className="divide-y divide-info-rule border-y border-info-rule">
+          {list.map((entry) => <li key={entry.id}><button disabled={busy || (kind === "candidates" && candidateTotal === null) || dirty || Boolean(confirmation)} aria-current={(item?.id ?? myseoulId ?? programId) === entry.id ? "true" : undefined} className={`w-full px-3 py-5 text-left hover:bg-info-surface disabled:cursor-not-allowed disabled:opacity-60 ${(item?.id ?? myseoulId ?? programId) === entry.id ? "bg-info-surface" : ""}`} onClick={() => select(entry.id)}>
+            <span className="block text-sm text-info-status">{statusText[entry.status] ?? "상태 확인 필요"}</span>
+            <span className="mt-2 block break-keep font-semibold leading-6">{entry.title}</span>
+            <span className="mt-2 block text-sm text-info-muted">{entry.sourceName === "myseoul_program" ? "마이서울플러스" : entry.sourceName === "seoul_reservation" ? "서울 공공서비스예약" : entry.sourceName === "seoul_culture_portal" ? "서울문화포털" : entry.sourceName}</span>
+            {entry.reasons.length > 0 && <span className="mt-2 block text-sm leading-6 text-info-body">{entry.sourceName === "myseoul_program" ? myseoulGuidance(entry.reasons[0]) : entry.sourceName === "seoul_reservation" ? programReasonText[entry.reasons[0]] ?? "원문에서 추가 사실을 확인해 주세요." : reasonText(entry.reasons[0]).title}{entry.reasons.length > 1 ? ` 외 ${entry.reasons.length - 1}개` : ""}</span>}
+          </button></li>)}
+        </ul>
+        <div className="mt-4 flex flex-wrap gap-2">
+          <button className={secondaryButton} disabled={busy || (kind === "candidates" && candidateTotal === null) || dirty || Boolean(confirmation) || offset === 0} onClick={() => { setOffset((n) => Math.max(0, n - 25)); setItem(null); setProgramId(null); setMyseoulId(null); setLoading(true); }}>이전 목록</button>
+          <button className={secondaryButton} disabled={busy || (kind === "candidates" && candidateTotal === null) || dirty || Boolean(confirmation) || !hasMore} onClick={() => { setOffset((n) => n + 25); setItem(null); setProgramId(null); setMyseoulId(null); setLoading(true); }}>다음 목록</button>
+        </div>
+  </>;
   return <PcWorkerProvider><div ref={workspace} className="mt-8">
     <PcWorkerPanel showFactAdvice={kind==='facts'} reviewRevision={reload} disabled={busy || dirty || Boolean(confirmation)} onSuitabilityMoved={suitabilityMoved} />
     <nav aria-label="검토 단계" className="flex flex-wrap gap-2 border-b border-info-rule pb-4">
@@ -361,19 +384,7 @@ export default function ReviewWorkspace() {
           {kind === "facts" && <span className="ml-2 text-sm font-normal">{factsTotal===null ? (error ? "남은 건수 확인 필요" : "남은 건수 확인 중") : `남은 ${factsTotal}건`}</span>}
           {kind === "candidates" && <span className="ml-2 text-sm font-normal">{candidateTotal === null ? (error ? "남은 건수 확인 필요" : "남은 건수 확인 중") : `남은 ${candidateTotal}건`}</span>}
         </h2>
-        {!list.length && !error && (kind !== "candidates" || candidateTotal === 0) && <p className="py-6 leading-7 text-info-muted">현재 검토할 항목이 없습니다. 새 항목이 준비되면 이 목록에서 확인할 수 있습니다.</p>}
-        <ul className="divide-y divide-info-rule border-y border-info-rule">
-          {list.map((entry) => <li key={entry.id}><button disabled={busy || (kind === "candidates" && candidateTotal === null) || dirty || Boolean(confirmation)} aria-current={(item?.id ?? myseoulId ?? programId) === entry.id ? "true" : undefined} className={`w-full px-3 py-5 text-left hover:bg-info-surface disabled:cursor-not-allowed disabled:opacity-60 ${(item?.id ?? myseoulId ?? programId) === entry.id ? "bg-info-surface" : ""}`} onClick={() => select(entry.id)}>
-            <span className="block text-sm text-info-status">{statusText[entry.status] ?? "상태 확인 필요"}</span>
-            <span className="mt-2 block break-keep font-semibold leading-6">{entry.title}</span>
-            <span className="mt-2 block text-sm text-info-muted">{entry.sourceName === "myseoul_program" ? "마이서울플러스" : entry.sourceName === "seoul_reservation" ? "서울 공공서비스예약" : entry.sourceName === "seoul_culture_portal" ? "서울문화포털" : entry.sourceName}</span>
-            {entry.reasons.length > 0 && <span className="mt-2 block text-sm leading-6 text-info-body">{entry.sourceName === "myseoul_program" ? myseoulGuidance(entry.reasons[0]) : entry.sourceName === "seoul_reservation" ? programReasonText[entry.reasons[0]] ?? "원문에서 추가 사실을 확인해 주세요." : reasonText(entry.reasons[0]).title}{entry.reasons.length > 1 ? ` 외 ${entry.reasons.length - 1}개` : ""}</span>}
-          </button></li>)}
-        </ul>
-        <div className="mt-4 flex flex-wrap gap-2">
-          <button className={secondaryButton} disabled={busy || (kind === "candidates" && candidateTotal === null) || dirty || Boolean(confirmation) || offset === 0} onClick={() => { setOffset((n) => Math.max(0, n - 25)); setItem(null); setProgramId(null); setMyseoulId(null); setLoading(true); }}>이전 목록</button>
-          <button className={secondaryButton} disabled={busy || (kind === "candidates" && candidateTotal === null) || dirty || Boolean(confirmation) || !hasMore} onClick={() => { setOffset((n) => n + 25); setItem(null); setProgramId(null); setMyseoulId(null); setLoading(true); }}>다음 목록</button>
-        </div>
+        {kind==="candidates"?<CandidateBatchList revision={String(reload)+'/'+(item?.version??'')} locked={busy||dirty||Boolean(confirmation)} current={item?.id} open={(id,source)=>void select(id,source,true)}>{ordinaryList}</CandidateBatchList>:ordinaryList}
       </aside>
       <section inert={locationBusy} aria-label="선택한 항목 검토" aria-busy={busy} className="min-w-0">
         {kind === "candidates" && nextIndex !== null && !item && candidateTotal !== null && list.length > 0 && <button type="button" className={primaryButton} disabled={busy || dirty} onClick={() => select(list[Math.min(nextIndex, list.length - 1)].id)}>다음 후보 검토</button>}

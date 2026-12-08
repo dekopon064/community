@@ -303,9 +303,9 @@ def complete_quality(db, factory, candidate_id, run, claim, context, content, pr
     return 'quality_storage_unknown'
 
 
-def retry_quality(db, factory, run):
+def retry_quality(db, factory, run, *, take='assistance_quality_take'):
     try:
-        claim = db.invoke('assistance_quality_take', {'p_run':run})
+        claim = db.invoke(take, {'p_run':run})
         if not claim:
             return dict(state='stopped', code='queue_snapshot_changed', counts={})
         reason = complete_quality(db, factory, claim['id'], run, claim, claim['context'],
@@ -315,3 +315,48 @@ def retry_quality(db, factory, run):
     state='unknown' if reason in {'quality_storage_unknown','quality_response_unknown'} else 'stopped'
     return dict(state='completed' if reason is None else state, code=reason or 'completed',
                 counts={'completed':int(reason is None)})
+
+
+def check_candidate_batch(db, factory, run, progress):
+    counts = dict(selected=0, completed=0, failed=0, state_skipped=0, unprocessed=0)
+    stop = None
+    try:
+        rows = db.invoke('quality_batch_claim', {'p_run': run})
+        if not rows:
+            return dict(state='stopped', code='queue_snapshot_changed', counts=counts)
+        counts['selected'] = len(rows)
+        for row in rows:
+            child = row['child']
+            def step(state):
+                if db.invoke('quality_batch_step', {'p_run': run, 'p_child': child, 'p_state': state}) is not True:
+                    raise ValueError('batch update unconfirmed')
+            if row['state'] == 'skipped':
+                counts['state_skipped'] += 1
+            elif stop:
+                step('unprocessed')
+                counts['unprocessed'] += 1
+            else:
+                step('checking')
+                result = retry_quality(db, factory, child, take='quality_batch_take')
+                code = result['code']
+                if code == 'completed':
+                    step('completed')
+                    counts['completed'] += 1
+                elif code == 'queue_snapshot_changed':
+                    step('skipped')
+                    counts['state_skipped'] += 1
+                elif code in ('quality_item', 'quality_provider_stop'):
+                    step('failed')
+                    counts['failed'] += 1
+                    if code == 'quality_provider_stop':
+                        stop = code
+                else:
+                    step('unknown')
+                    stop = code
+            progress(counts.copy())
+    except Exception:
+        stop = 'quality_storage_unknown'
+    if stop:
+        state = 'stopped' if stop == 'quality_provider_stop' else 'unknown'
+        return dict(state=state, code=stop, counts=counts)
+    return dict(state='partial' if counts['failed'] else 'completed', code='completed', counts=counts)

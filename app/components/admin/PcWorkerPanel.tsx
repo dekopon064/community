@@ -38,12 +38,17 @@ export function PcWorkerProvider({children}:{children:ReactNode}){
     const timer=setInterval(()=>void client.current?.refresh(),2000);return()=>clearInterval(timer);
   },[view.connection,view.run?.state,view.unknown]);
   useEffect(()=>{
-    if(view.run&&['fact_advice','ai','quality_retry','translation_retry'].includes(view.run.command.kind)&&view.run.state!=='running')
+    if(view.run&&['fact_advice','ai','quality_retry','quality_batch','translation_retry'].includes(view.run.command.kind)&&view.run.state!=='running')
       window.dispatchEvent(new Event('review-assistance-finished'));
   },[view.run]);
   return <WorkerContext.Provider value={{view,runs,connect:()=>void client.current?.connect(),refresh:()=>void client.current?.refresh(),run:(command,id)=>void client.current?.run(command,id)}}>{children}</WorkerContext.Provider>;
 }
 function locked(view:PcWorkerView,disabled:boolean){return disabled||view.sending||view.busy||view.unknown||view.connection!=='ready';}
+export function useCandidateBatchWorker(){
+  const {view,runs,run,refresh}=useWorker();
+  return {refresh,error:view.error,available:!locked(view,false), connected:view.connection==='ready', uncertain:view.unknown,
+    batch:runs.quality_batch, start:(id:string)=>run({source:'all',kind:'quality_batch',limit:'all'},id)};
+}
 export function QualityRetryControl({children}:{children:(start?: (id:string)=>void)=>ReactNode}){
   const {view,run}=useWorker();
   return children(locked(view,false)?undefined:id=>run({source:'all',kind:'quality_retry',limit:'all'},id));

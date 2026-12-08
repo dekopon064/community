@@ -194,7 +194,7 @@ export function CandidateQuality({id,version,saved,content,change,locked,retry}:
     }catch{notify('후보 버전과 최신 검수 상태를 확인해 주세요.');}
     finally{retrying.current=false;reload();}
   }
-  return <section aria-label="후보 품질 검수" className="my-5 space-y-3 border-y py-4">
+  return <section tabIndex={-1} aria-label="후보 품질 검수" className="my-5 space-y-3 border-y py-4">
     <h3 className="font-semibold">후보 품질 검수</h3>
     {!response?.result?<><p role="status">{error?'품질 검수 기록 조회 실패':!loaded?'품질 검수 기록 조회 중':response?.startAllowed?'후보 생성 완료 · AI 점검 전':'후보 생성 완료 · 현재 버전 품질 검수 미완료'}</p>
       {response?.qualityFailure&&<p>{response.qualityFailure==='unanchored_quality_review'?'검수 제안과 원문 인용이 일치하지 않습니다.':response.qualityFailure==='invalid_review'?'검수 응답 형식을 확인해 주세요.':response.qualityFailure==='provider_stop'?'PC 실행기의 인증과 사용량 한도를 확인하세요.':'검수에 필요한 원문 근거를 확인해 주세요.'}</p>}
