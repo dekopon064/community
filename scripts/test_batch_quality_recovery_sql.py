@@ -106,6 +106,8 @@ def verify(name):
     quote.update(koExcerpt='개막공연',jaExcerpt='開幕公演 2026年12月7日')
     def valid(detail):
         return sql("select machimoa_review.valid_program_failure_detail('"+json.dumps(detail,ensure_ascii=False)+"'::jsonb)")
+    from test_common_schedule import sample_diagnostic
+    assert valid(sample_diagnostic()) == 't'
     assert valid(quote)=='t'
     for unsafe in ('token-secret','010-1234-5678','공연'*33):
         assert valid({**quote,'koExcerpt':unsafe})=='f'

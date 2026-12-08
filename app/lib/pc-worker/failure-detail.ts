@@ -48,9 +48,14 @@ export function displayComparison(v:Value|undefined,rule:string):string {
   if(v==null)return '확인값 없음';
   if(Array.isArray(v)){
     if(!v.length)return '검출값 없음';
+    if(rule==='dated_schedule_clock' && v[0]==='time' && Array.isArray(v[2]) && Array.isArray(v[3])){
+      const days=Array.from('월화수목금토일').filter((_,i)=>(Number(v[1]) & (1<<i))!==0).join('·');
+      const clock=(pair:Value[])=>pair.map(n=>String(n).padStart(2,'0')).join(':');
+      return (days?days+'요일':'요일 미확인')+' '+clock(v[2])+' → '+(v[4]?'다음 날 ':'')+clock(v[3]);
+    }
     if(v[0]==='time'&&v.length===5)return '월화수목금토일'[Number(v[4])]+'요일 '+String(v[1]).padStart(2,'0')+':'+String(v[2]).padStart(2,'0');
     if(v[0]==='time')return v.slice(1).filter(x=>x!==null).map(x=>String(x).padStart(2,'0')).join(':');
-    if(v[0]==='date')return v.slice(1).filter(x=>x!==null).join('.');
+    if(v[0]==='date')return v.slice(1,4).filter(x=>x!==null).join('.')+(v.length===5?' ('+'월화수목금토일'[Number(v[4])-1]+')':'');
     if(rule==='schedule_times' && v.length===2 && v.every(n=>typeof n==='number'))
       return (v as number[]).map(n=>Math.floor(n/60)+':'+String(n%60).padStart(2,'0')).join('–');
     if(rule==='schedule_dates' && v.length===2 && v.every(n=>typeof n==='number'))return v[0]+'월 '+v[1]+'일';
@@ -75,7 +80,7 @@ export function failureLines(d:FailureDetail):string[] {
   }
   if(d.koDate||d.jaDate||d.koLabel||d.jaLabel){
     const cell=(label:string|undefined,date:string|undefined,v:Value|undefined)=>
-      [label,date??(v==null?'해당 날짜 없음':displayComparison(v,d.rule))].filter(Boolean).join(' · ');
+      [label,date??(v==null?'날짜 미검출':displayComparison(v,d.rule))].filter(Boolean).join(' · ');
     lines.push('한국어 셀 · '+cell(d.koLabel,d.koDate,d.expected)+' / 일본어 셀 · '+cell(d.jaLabel,d.jaDate,d.actual));
   }
   if(d.stage==='translation'&&!position&&['translation_payload','translation_result'].includes(d.rule))lines.push('번역 응답 형식 오류로 문장 위치를 확인할 수 없습니다.');
@@ -88,6 +93,12 @@ export function failureLines(d:FailureDetail):string[] {
     lines.push('요약 호출 전 · 요일별 셀 위치 확인 필요. 공식 시간표의 빈칸까지 대조해 주세요.');
   if(d.stage==='japanese_validation' && ['schedule_dates','schedule_times','schedule_counts','schedule_weekdays','schedule_years'].includes(d.rule))
     lines.push('비교 근거: 확인된 일정·집결 안내와 일본어 본문');
-  if('expected' in d || 'actual' in d)lines.push('기준값 '+displayComparison(d.expected,d.rule)+' / 검사값 '+displayComparison(d.actual,d.rule));
+  const pairedReading=['cell_date_time','period_date_time','dated_schedule_clock'].includes(d.rule)
+    || ['calendar_date','calendar_weekday','clock'].includes(d.rule) && [d.expected,d.actual].some(
+      value=>Array.isArray(value) && (value[0]==='date'||value[0]==='time')) && 'expected' in d && d.expected!==null;
+  if(pairedReading){
+    const reading=(value:Value|undefined)=>value===undefined?'당시 판독값 미기록':value===null?'대응하는 일정값 미검출':displayComparison(value,d.rule);
+    lines.push('한국어 판독 · '+reading(d.expected),'일본어 판독 · '+reading(d.actual));
+  }else if('expected' in d || 'actual' in d)lines.push('기준값 '+displayComparison(d.expected,d.rule)+' / 검사값 '+displayComparison(d.actual,d.rule));
   return lines;
 }

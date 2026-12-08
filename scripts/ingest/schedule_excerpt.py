@@ -23,7 +23,7 @@ def _excerpt(text, value):
         return None
     position = 0
     if isinstance(value, list) and len(value) >= 3:
-        if value[0] == 'time':
+        if value[0] == 'time' and type(value[2]) is int:
             needle = rf'(?<!\d)0?{value[1]}[:시時]\s*{value[2]:02d}'
         elif value[0] == 'date' and len(value) >= 4:
             needle = rf'(?<!\d)0?{value[2]}\s*[./월月-]\s*0?{value[3]}(?!\d)'
@@ -49,10 +49,13 @@ def _excerpt(text, value):
     return None
 
 
-def add_schedule_excerpts(error, korean, japanese):
+def add_schedule_excerpts(error, korean, japanese, *, contexts=None):
     diagnostic = error.diagnostic
     if diagnostic['rule'] not in RULES:
         return
-    for key, text, value in (('koExcerpt', korean, 'expected'), ('jaExcerpt', japanese, 'actual')):
+    for (key, text, value), context in zip((('koExcerpt', korean, 'expected'), ('jaExcerpt', japanese, 'actual')),
+                                           contexts or (korean, japanese)):
+        if _UNSAFE.search(context):
+            continue
         if snippet := _excerpt(text, diagnostic.get(value)):
             diagnostic.setdefault(key, snippet)

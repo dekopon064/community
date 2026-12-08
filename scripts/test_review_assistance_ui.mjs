@@ -1,5 +1,6 @@
 // Real admin workspace and review API handlers, synthetic records, isolated PC transport.
 import assert from 'node:assert/strict';
+import {execFileSync} from 'node:child_process';
 import {readFile} from 'node:fs/promises';
 import {createServer} from 'node:http';
 import path from 'node:path';
@@ -236,6 +237,8 @@ function historicalFixture(reconciled=false){
      terminationConfirmed:true,flow:'continued',stopStage:null,detail:{code:'ai_schema_error',stage:'translation',rule:'unknown',reason:'unknown'}}))};
  Object.assign(old.failures[0].detail,{rule:'cell_date_time',reason:'added',location:{field:'body',table:1,row:1,column:1},
    koExcerpt:'개막공연',jaExcerpt:'開幕公演 2026年12月7日',expected:null,actual:['date',2026,12,7]});
+ const scheduleFailure=JSON.parse(execFileSync('python',['-B',path.join(root,'scripts/test_common_schedule.py'),'--ui-diagnostic'],{encoding:'utf8'}));
+ old.failures[2].detail=scheduleFailure;
  let claims=0,qualityState={started:true,result:null},authenticated=false;
  const portal=structuredClone(workshop);portal.source.name='seoul_culture_portal';portal.content.titleKo='합성 삼청각';
  if(reconciled)qualityState={started:true,result:null,legacyRecovery:true,retryAllowed:true};
@@ -285,6 +288,16 @@ async function checkHistoricalBatch(browser,width){
    await changed.click();
    await changed.locator('..').getByText('한국어 구절 · 개막공연',{exact:true}).waitFor();
    await changed.locator('..').getByText('일본어 구절 · 開幕公演 2026年12月7日',{exact:true}).waitFor();
+   await changed.locator('..').getByText('한국어 판독 · 대응하는 일정값 미검출',{exact:true}).waitFor();
+   await changed.locator('..').getByText('일본어 판독 · 2026.12.7',{exact:true}).waitFor();
+   const overnight=page.locator('summary').filter({hasText:'합성 축제 5 · 번역 실패 근거'});
+   await overnight.click();
+   const detail=overnight.locator('..');
+   await detail.getByText('한국어 판독 · 수·목요일 18:15 → 다음 날 01:05',{exact:true}).waitFor();
+   await detail.getByText('일본어 판독 · 수·목요일 18:15 → 다음 날 01:06',{exact:true}).waitFor();
+   assert.ok(await detail.getByText(/^한국어 구절 · .*01:05/).isVisible());
+   assert.ok(await detail.getByText(/^일본어 구절 · .*1時6分/).isVisible());
+   assert.equal(await page.evaluate(()=>document.documentElement.scrollWidth<=innerWidth),true);
    await button('저장된 후보 열기').click();
    await page.getByText('검수 시작 기록이 있고 완료 결과가 없습니다. 최신 기록을 확인하세요.').waitFor();
    assert.equal(await button('품질 검수만 다시 실행').count(),0);

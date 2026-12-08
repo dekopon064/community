@@ -146,6 +146,7 @@ class NoRetryTests(unittest.TestCase):
                 self.assertEqual(result.diagnostic,
                     {'rule': 'cell_date_time', 'reason': 'mismatch',
                      'location': {'field': 'body', 'table': 1, 'row': 1, 'column': 1},
+                     'koExcerpt':'10:00', 'jaExcerpt':'10:30',
                      'expected': ['time', 10, 0], 'actual': ['time', 10, 30]})
                 self.assertTrue(result.termination_confirmed)
                 self.assertEqual((count, calls), (2, ['summary', 'translation']))
@@ -158,6 +159,7 @@ class NoRetryTests(unittest.TestCase):
                 self.assertEqual(result.diagnostic,
                     {'rule': 'period_date_time', 'reason': 'mismatch',
                      'location': {'field': 'body', 'item': 4, 'period_role': 'operation'},
+                     'koExcerpt':'2026-10-01 ~ 2026-10-31', 'jaExcerpt':'2026-10-01~2026-10-30',
                      'expected': [['date', 2026, 10, 1], ['date', 2026, 10, 31]],
                      'actual': [['date', 2026, 10, 1], ['date', 2026, 10, 30]]})
                 self.assertEqual((count, calls), (2, ['summary', 'translation']))
@@ -171,6 +173,8 @@ class NoRetryTests(unittest.TestCase):
         self.assertEqual(raised.exception.diagnostic,
             {'rule': 'cell_date_time', 'reason': 'mismatch',
              'location': {'field': 'body', 'table': 1, 'row': 1, 'column': 1},
+             'koExcerpt':'2026년 11월 7일', 'jaExcerpt':'2026年11月8日',
+             'koDate':'2026년 11월 7일', 'jaDate':'2026年11月8日',
              'expected': ['date', 2026, 11, 7], 'actual': ['date', 2026, 11, 8]})
 
     def test_unknown_response_never_becomes_failed_or_retried(self):
