@@ -8,7 +8,7 @@ export const pcWorkerEndpoint = 'http://127.0.0.1:14621';
 export const workerCatalog = sourceCatalog;
 export const workerSources:Record<string,string> = Object.fromEntries(sourceCatalog.map(row=>[row.id,row.label]));
 export const workerCatalogId=sourceCatalog.map(row=>[row.id,row.collector,row.ai].join(':')).join('|');
-export type WorkerCommand = { source: string; kind: 'collect' | 'ai' | 'suitability' | 'fact_advice' | 'quality_retry'; limit: number | 'all' };
+export type WorkerCommand = { source: string; kind: 'collect' | 'ai' | 'suitability' | 'fact_advice' | 'quality_retry' | 'translation_retry'; limit: number | 'all' };
 export type WorkerHello = { schema: typeof pcWorkerSchema; instance: string; challenge: string; project: string; catalog: string };
 export type WorkerResult = { state: 'running' | 'completed' | 'partial' | 'failed' | 'stopped' | 'unknown' | 'auth_required'; code: string; counts: Record<string, number> };
 export type WorkerSourceResult = WorkerResult & {source:string};
@@ -24,9 +24,9 @@ function object(value: unknown): Record<string, unknown> {
 export function workerUuid(value: unknown): string { if (typeof value !== 'string' || !uuid.test(value)) throw Error('invalid_worker_input'); return value; }
 export function workerCommand(value: unknown): WorkerCommand {
   const v = object(value);
-  if (Object.keys(v).sort().join() !== 'kind,limit,source' || typeof v.source !== 'string' || typeof v.kind !== 'string' || !(v.source==='all'||Object.hasOwn(workerSources, v.source)) || !['collect','ai','suitability','fact_advice','quality_retry'].includes(v.kind)
-    || (v.kind==='ai'&&v.source!=='all') || ((v.kind==='suitability'||v.kind==='fact_advice'||v.kind==='quality_retry')&&(v.source!=='all'||v.limit!=='all'))
-    || !((v.kind==='ai'||(v.kind==='suitability'||v.kind==='fact_advice'||v.kind==='quality_retry'))&&v.limit==='all')&&(!Number.isInteger(v.limit)||Number(v.limit)<1||Number(v.limit)>(v.kind==='collect'?1:25))) throw Error('invalid_worker_input');
+  if (Object.keys(v).sort().join() !== 'kind,limit,source' || typeof v.source !== 'string' || typeof v.kind !== 'string' || !(v.source==='all'||Object.hasOwn(workerSources, v.source)) || !['collect','ai','suitability','fact_advice','quality_retry','translation_retry'].includes(v.kind)
+    || (v.kind==='ai'&&v.source!=='all') || ((v.kind==='suitability'||v.kind==='fact_advice'||v.kind==='quality_retry'||v.kind==='translation_retry')&&(v.source!=='all'||v.limit!=='all'))
+    || !((v.kind==='ai'||(v.kind==='suitability'||v.kind==='fact_advice'||v.kind==='quality_retry'||v.kind==='translation_retry'))&&v.limit==='all')&&(!Number.isInteger(v.limit)||Number(v.limit)<1||Number(v.limit)>(v.kind==='collect'?1:25))) throw Error('invalid_worker_input');
   return { source: v.source as WorkerCommand['source'], kind: v.kind as WorkerCommand['kind'], limit: v.limit==='all'?'all':Number(v.limit) };
 }
 export function workerHello(value: unknown): WorkerHello {
@@ -55,7 +55,7 @@ export function workerStatus(value: unknown): WorkerStatus {
   const command=workerCommand(r.command);
   let failures:WorkerFailure[]|undefined;
   if(r.failures!==undefined){
-    if(command.kind!=='ai'||!Array.isArray(r.failures)||r.failures.length>5000)throw Error('invalid_worker_response');
+    if((command.kind!=='ai'&&command.kind!=='translation_retry')||!Array.isArray(r.failures)||r.failures.length>5000)throw Error('invalid_worker_response');
     failures=r.failures.map(raw=>{
       const f=object(raw);
       if(typeof f.source!=='string'||!Object.hasOwn(workerSources,f.source)||typeof f.sourceItemId!=='string'
@@ -82,7 +82,7 @@ export function workerStatus(value: unknown): WorkerStatus {
     });
   }
   const ids=r.jobIds;
-  if(ids!==undefined && (command.kind!=='ai'||!Array.isArray(ids)||ids.length>5000||new Set(ids).size!==ids.length
+  if(ids!==undefined && ((command.kind!=='ai'&&command.kind!=='translation_retry')||!Array.isArray(ids)||ids.length>5000||new Set(ids).size!==ids.length
     ||ids.some(id=>typeof id!=='string'||!/^[0-9a-f]{8}(?:-[0-9a-f]{4}){3}-[0-9a-f]{12}$/.test(id))))throw Error('invalid_worker_response');
   return { busy: v.busy, run: { requestId: workerUuid(r.requestId), command, ...result, ...(Array.isArray(ids)?{jobIds:ids as string[]}:{}), sourceResults, ...(failures?{failures}:{}) } };
 }

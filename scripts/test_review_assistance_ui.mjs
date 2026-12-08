@@ -4,6 +4,7 @@ import {execFileSync} from 'node:child_process';
 import {readFile} from 'node:fs/promises';
 import {createServer} from 'node:http';
 import path from 'node:path';
+import {checkManualRetry} from './fixtures/manual-translation-retry-ui.mjs';
 import {bundle,require,root} from './fixtures/review-workspace-bundle.mjs';
 import {sculptureFixture} from './fixtures/culture_portal/sculpture.mjs';
 const {assistanceRequest}=await import('../app/lib/review/assistance-handler.ts');
@@ -54,6 +55,7 @@ async function respond(u,method,body){
  if(p==='/fixture.js')return new Response("const originalFetch=window.fetch.bind(window);window.fetch=(u,init)=>originalFetch(typeof u==='string'?u.replace(/^http:\\/\\/127\\.0\\.0\\.1:14621\\//,'/fixture-pc/'):u,init);",{headers:{'content-type':'text/javascript'}});
  if(p==='/bundle.js')return new Response(bundle,{headers:{'content-type':'text/javascript'}});
  if(p==='/app.css')return new Response(css,{headers:{'content-type':'text/css'}});
+ if(p==='/api/admin/review-assistance'&&url.searchParams.get('kind')==='translation_retry')return json([]);
  if(p==='/api/admin/review-assistance')return assistanceRequest(req,deps);
  if(p==='/api/admin/review-classification/'+festival.id)return json({item:cls});
  if(p==='/api/admin/review')return listReviews(req,deps);
@@ -219,7 +221,7 @@ if(process.argv.includes('--preview')||schedulePreview){
  assert.equal(await page.evaluate(()=>document.documentElement.scrollWidth<=innerWidth),true);
  assert.deepEqual(browserErrors,[]);await page.close();console.log('PASS '+width+'px: operator selection, single dispatch, source quote, draft only, sentence focus, stale edit, no overflow');
  }
- for(const width of [1280,360])await checkHistoricalBatch(browser,width);
+ for(const width of [1280,360]){await checkHistoricalBatch(browser,width);for(const single of [false,true])await checkManualRetry({browser,width,origin,respond,assistanceRequest,single});}
  }finally{await browser.close();}
 }
 

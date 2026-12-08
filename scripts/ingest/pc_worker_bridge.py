@@ -32,10 +32,10 @@ def identity(value):
 def command(value):
     if (not isinstance(value, dict) or set(value) != {'source','kind','limit'}
         or not isinstance(value['source'],str) or value['source'] not in {*SOURCES,'all'}
-        or not isinstance(value['kind'],str) or value['kind'] not in {'collect','ai','suitability','fact_advice','quality_retry'}
-        or value['kind'] in ('suitability','fact_advice','quality_retry') and (value['source']!='all' or value['limit']!='all')
+        or not isinstance(value['kind'],str) or value['kind'] not in {'collect','ai','suitability','fact_advice','quality_retry','translation_retry'}
+        or value['kind'] in ('suitability','fact_advice','quality_retry','translation_retry') and (value['source']!='all' or value['limit']!='all')
         or value['kind']=='ai' and value['source']!='all'
-        or not (value['kind'] in {'ai','suitability','fact_advice','quality_retry'} and value['limit']=='all') and
+        or not (value['kind'] in {'ai','suitability','fact_advice','quality_retry','translation_retry'} and value['limit']=='all') and
             (type(value['limit']) is not int or not 1<=value['limit']<=(1 if value['kind']=='collect' else 25))):
         raise ControlError('invalid_command',422)
     return dict(value)
@@ -159,7 +159,9 @@ class PcWorkerControl:
 
     def _execute(self,run):
         try:
-            if run['command']['kind']=='quality_retry':
+            if run['command']['kind']=='translation_retry':
+                result=self.execute.translation_retry(run['requestId'])
+            elif run['command']['kind']=='quality_retry':
                 result=self.execute.quality_retry(run['requestId'])
             elif run['command']['kind']=='fact_advice':
                 result=self.execute.fact_advice(run['requestId'])
@@ -176,7 +178,7 @@ class PcWorkerControl:
                 raise ValueError()
             if 'jobIds' in result:
                 ids = result['jobIds']
-                if (run['command']['kind']!='ai' or not isinstance(ids,list) or len(ids)>5000
+                if (run['command']['kind'] not in ('ai','translation_retry') or not isinstance(ids,list) or len(ids)>5000
                         or len(set(ids))!=len(ids) or any(str(UUID(i))!=i for i in ids)):
                     raise ValueError('invalid_job_ids')
             sources=result.get('sourceResults',[])
@@ -193,7 +195,7 @@ class PcWorkerControl:
                 seen.add(source['source'])
             if 'failures' in result:
                 failures = result['failures']
-                if run['command']['kind'] != 'ai' or not isinstance(failures,list) or len(failures)>5000:
+                if run['command']['kind'] not in ('ai','translation_retry') or not isinstance(failures,list) or len(failures)>5000:
                     raise ValueError('invalid_failure_list')
                 for item in failures:
                     if (set(item) - {'title','response','held'} != {'source','sourceItemId','sequence','detail','stopStage','terminationConfirmed','flow'}

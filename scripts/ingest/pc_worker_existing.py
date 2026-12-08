@@ -57,13 +57,18 @@ class ExistingWorkers:
         from ingest.suitability import classify_run
         return classify_run(request_id, self._program_db, self._plan_provider, self.progress)
 
+    def translation_retry(self, request_id):
+        return self._execute_command({'kind':'translation_retry','source':'all','limit':'all'}, request_id)
+
     def __call__(self,value):
-        value=command(value)
+        return self._execute_command(command(value))
+
+    def _execute_command(self,value,request_id=None):
         try:
             if value['kind']=='collect':
                 return self._collect_selected(value['source'])
             else:
-                if value['kind']!='ai':
+                if value['kind']!='ai' and not (value['kind']=='translation_retry' and request_id):
                     raise ValueError('signed_request_id_required')
                 from ingest.myseoul_ai import process_myseoul_job
                 from ingest.program_ai import process_seoul_program_job
@@ -76,7 +81,13 @@ class ExistingWorkers:
                     return dict(state='failed',code='contract_unavailable',counts={})
                 adapter,provider,close=(self.ai_context or self._ai_context)()
                 try:
-                    result=self._ai_all(adapter,provider,value['limit'],workers)
+                    if request_id:
+                        targets=adapter.invoke('translation_retry_start',{'p_run':request_id})
+                        if targets is None:
+                            return dict(state='stopped',code='batch_stopped',counts={})
+                        result=self._ai_all(adapter,provider,'all',workers,request_id,targets)
+                    else:
+                        result=self._ai_all(adapter,provider,value['limit'],workers)
                 finally:close()
             return result
         except Exception as error:
@@ -111,11 +122,13 @@ class ExistingWorkers:
                 return dict(state=result['state'],code=result['code'],counts=counts,sourceResults=rows)
         return dict(state='completed',code='completed',counts=counts,sourceResults=rows)
 
-    def _ai_all(self,adapter,provider,limit,workers):
+    def _ai_all(self,adapter,provider,limit,workers,request_id=None,targets=None):
         from ingest.seoul_workflow import bounded_queue_targets,process_ready_targets,QUEUE_PAGE_SIZE
         from ingest.pc_worker_queue import frozen_queue_targets
         ai_sources = tuple(key for key, source in SOURCES.items() if source['ai'] in workers)
-        if limit=='all':targets,counts=frozen_queue_targets(adapter,sources=ai_sources,progress=self.progress)
+        if request_id:
+            counts=dict(selected=len(targets),completed=0,failed=0,unavailable_skipped=0,state_unknown=0)
+        elif limit=='all':targets,counts=frozen_queue_targets(adapter,sources=ai_sources,progress=self.progress)
         else:targets,counts=bounded_queue_targets(adapter,max_jobs=limit,queue_pages=1,source=ai_sources)
         counts.update(items=[],held=0,batch_stopped=False,stop_reason=None,processed_items=0,confirmed_failed=0,
             chunks_total=(len(targets)+QUEUE_PAGE_SIZE-1)//QUEUE_PAGE_SIZE,chunks_done=0)
@@ -135,16 +148,20 @@ class ExistingWorkers:
             return True,getattr(provider,summarize),provider.translate_ja
         def process(item):
             run,summarize=workers[SOURCES[item['sourceName']]['ai']]
+            db=adapter
+            if request_id:
+                from ingest.translation_retry import RetryAdapter
+                db=RetryAdapter(adapter,request_id,item['jobId'])
             try:
                 if item.get('classificationVersion') is not None:
                     from ingest.reclassification_ai import process_reclassified_job
-                    return process_reclassified_job(adapter,source_item_id=item['sourceItemId'],revision=item['revision'],
+                    return process_reclassified_job(db,source_item_id=item['sourceItemId'],revision=item['revision'],
                         classification_version=item['classificationVersion'],queued_job_id=item['jobId'],
                         summarize_ko=getattr(provider,summarize),translate_ja=provider.translate_ja,
                         worker_id='pc-ai-'+uuid4().hex,no_retry=True)
                 if run is None:
                     raise ValueError("classification_version_required")
-                return run(adapter,source_item_id=item['sourceItemId'],revision=item['revision'],
+                return run(db,source_item_id=item['sourceItemId'],revision=item['revision'],
                     summarize_ko=getattr(provider,summarize),translate_ja=provider.translate_ja,worker_id='pc-ai-'+uuid4().hex,
                     no_retry=True)
             except Exception as exc:

@@ -2,6 +2,7 @@
 import { createContext,useContext,useEffect,useRef,useState } from 'react';
 import type { ReactNode } from 'react';
 import {BatchReviewStatus} from './BatchReviewStatus';
+import {TranslationRetryPanel} from './TranslationRetryPanel';
 import {RunFailures} from './RunFailures';
 import {AdviceBatch} from './ReviewAssistance';
 import SuitabilityPanel from './SuitabilityPanel';
@@ -37,7 +38,7 @@ export function PcWorkerProvider({children}:{children:ReactNode}){
     const timer=setInterval(()=>void client.current?.refresh(),2000);return()=>clearInterval(timer);
   },[view.connection,view.run?.state,view.unknown]);
   useEffect(()=>{
-    if(view.run&&['fact_advice','ai','quality_retry'].includes(view.run.command.kind)&&view.run.state!=='running')
+    if(view.run&&['fact_advice','ai','quality_retry','translation_retry'].includes(view.run.command.kind)&&view.run.state!=='running')
       window.dispatchEvent(new Event('review-assistance-finished'));
   },[view.run]);
   return <WorkerContext.Provider value={{view,runs,connect:()=>void client.current?.connect(),refresh:()=>void client.current?.refresh(),run:(command,id)=>void client.current?.run(command,id)}}>{children}</WorkerContext.Provider>;
@@ -75,7 +76,7 @@ export default function PcWorkerPanel({disabled=false,showFactAdvice=false,revie
       status={runs.fact_advice?stateText[runs.fact_advice.state]+' · 제안 결과 '+(runs.fact_advice.counts.completed??0)+'건':undefined}/>}
   </div>;
 }
-export function PcAiRunPanel({disabled=false,onReviewCandidates,onOpenCandidate}:{disabled?:boolean;onReviewCandidates:()=>void;onOpenCandidate?:(id:string)=>void}){
+export function PcAiRunPanel({disabled=false,onReviewCandidates,onOpenCandidate,onFacts}:{disabled?:boolean;onReviewCandidates:()=>void;onOpenCandidate?:(id:string)=>void;onFacts?:(id:string,source:string)=>void}){
   const {view,runs,run}=useWorker();const [limit,setLimit]=useState<WorkerCommand['limit']>(1);
   const awaiting = view.awaitingRun?.kind === 'ai';
   const staleRunning = runs.ai?.state === 'running' &&
@@ -85,6 +86,7 @@ export function PcAiRunPanel({disabled=false,onReviewCandidates,onOpenCandidate}
     <h3 className="font-semibold">AI 실행</h3>
     <div className="flex flex-wrap items-end gap-3"><label className="block text-sm font-semibold">AI 처리 건수<select className={fieldClass} value={limit} disabled={view.sending||view.busy} onChange={e=>setLimit(e.target.value==='all'?'all':Number(e.target.value))}>{[1,5,10,25].map(value=><option key={value} value={value}>{value}</option>)}<option value="all">전체</option></select></label>
       <button type="button" className={primaryButton} disabled={locked(view,disabled)} onClick={()=>run({source:'all',kind:'ai',limit})}>AI 실행</button></div>
+    <TranslationRetryPanel enabled={!locked(view,disabled)} connected={view.connection==='ready'} disabled={disabled} run={runs.translation_retry} start={id=>run({source:'all',kind:'translation_retry',limit:'all'},id)} onCandidate={onOpenCandidate} onFacts={onFacts}/>
     <AiRunProgress run={awaiting ? undefined : runs.ai} awaiting={awaiting} uncertain={uncertain}
       disabled={disabled} onReviewCandidates={onReviewCandidates}/>
     <p className="max-w-3xl text-sm leading-6 text-info-muted">선택한 건수까지 처리합니다. 숫자 선택은 대기 목록 첫 25건에서, 전체는 시작 시 확인한 실행 가능한 항목을 고정해 25건씩 처리합니다. 실행 중 새 항목은 추가하지 않습니다. 건별 요약·번역은 각각 최대 1회, 비공개 후보를 저장한 뒤 품질 검수를 진행합니다.</p>
