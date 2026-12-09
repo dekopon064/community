@@ -256,7 +256,7 @@ async function editorialReceipt(){
 
 function safetyFixture(receipt){
  const fixture=batchFixture(receipt);
- for(const [i,caseName,title] of [[0,'capacity','인사도시유적전시관'],[1,'empty','자개 원데이클래스 · 빈 수정안'],[2,'move','자개 원데이클래스 · 안내 이동'],[3,'scope','자개 원데이클래스 · 조건 범위']]){
+ for(const [i,caseName,title] of [[0,'capacity','인사도시유적전시관'],[1,'empty','자개 원데이클래스 · 빈 수정안'],[2,'move','자개 원데이클래스 · 안내 이동'],[3,'scope','자개 원데이클래스 · 조건 범위'],[4,'craft','자개 원데이클래스 · 재료와 촬영'],[5,'exhibit','전시해설 · 관람 활동']]){
    const item=fixture.items[i],data=receipt.safety[caseName];
    item.detail.content={...data.content,titleKo:'[합성] '+title};
    item.detail.source.body=data.source;
@@ -289,6 +289,8 @@ async function checkSafety(browser,width){
    await facts.getByText(/자동 적용할 수 있는/).first().waitFor();
    const apply=facts.getByRole('button',{name:'수정안 초안에 적용'});
    assert.equal(await apply.count(),0);
+   await facts.getByText('수정안 확인이 필요한 이유',{exact:true}).first().click();
+   await facts.getByText('적용할 문구가 반환되지 않았습니다.',{exact:true}).first().waitFor();
    await facts.getByRole('button',{name:'해당 문장 편집'}).first().click();
    assert.match(await page.evaluate(()=>document.activeElement.value??document.activeElement.textContent),/제외해드립니다/);
    await facts.getByRole('button',{name:'해당 문장 편집'}).nth(1).click();
@@ -338,7 +340,7 @@ async function checkSafety(browser,width){
    await press(7);
    await press(1);
    assert.equal(await ko.evaluate(text),intact);
-   assert.match(await ja.evaluate(text),/撮影の対象から除外します/);
+   assert.match(await ja.evaluate(text),/撮影対象から除外します/);
    assert.match(await ja.evaluate(text),/合成体験館/);
    for(const i of [0,6,2,3,4,5])await press(i);
    const left=await ko.evaluate(text),right=await ja.evaluate(text);
@@ -352,6 +354,44 @@ async function checkSafety(browser,width){
    assert.equal(await page.locator('#titleJa').inputValue(),'手入力を保持');
    assert.equal(fixture.checks,0);assert.equal(writes,0);
    console.log('PASS '+width+'px 4 issues, 8 independent drafts, both orders, no save or AI');
+   await page.reload();
+   await page.getByRole('button',{name:'AI 결과 후보 검토',exact:true}).click();
+   await titles.filter({hasText:'관람 활동'}).click();
+   await page.getByText('선택적 표현 개선 2건',{exact:true}).click();
+   assert.equal(await page.getByRole('region',{name:/사실 수정 필요/}).count(),0);
+   await page.getByText('수정안 확인이 필요한 이유',{exact:true}).first().click();
+   await page.getByText('이미 전달된 활동이므로 원래 문구를 유지해도 됩니다.',{exact:true}).first().waitFor();
+   await titles.filter({hasText:'재료와 촬영'}).click();
+   const important=page.getByRole('region',{name:'사실 수정 필요 3건',exact:true});
+   const actions=important.getByRole('button',{name:'수정안 초안에 적용'});
+   await actions.first().waitFor();
+   assert.equal(await actions.count(),6);
+   assert.equal(await important.locator('article').count(),3);
+   await page.getByText('선택적 표현 개선 1건',{exact:true}).click();
+   const all=page.getByRole('button',{name:'수정안 초안에 적용'});
+   assert.equal(await all.count(),8);
+   await important.getByText(/한국어.*소장·반출 제한/).first().evaluate(el=>el.scrollIntoView({block:'start'}));
+   await page.screenshot({path:path.join(root,'.next/cache/assembly-'+width+'.png')});
+   const base=await ko.evaluate(text);
+   await page.locator('#titleJa').fill('別の編集を維持');
+   for(const i of [1,3,7,5,0,6,2,4]){
+     if(i===0)assert.equal(await ko.evaluate(text),base);
+     await all.nth(i).click();
+     await page.getByText('초안에 적용했습니다.',{exact:true}).nth([1,3,7,5,0,6,2,4].indexOf(i)).waitFor();
+   }
+   const korean=await ko.evaluate(text),japanese=await ja.evaluate(text);
+   assert.equal(korean.match(/잔여 재료/g)?.length,1);
+   assert.equal(japanese.match(/余った材料/g)?.length,1);
+   assert.doesNotMatch(japanese,/参加条件|余った貝片/);
+   assert.doesNotMatch(korean,/참가 조건|남은 자개/);
+   assert.match(japanese,/SNS.*撮影対象から除外/);
+   assert.match(korean,/SNS.*촬영 대상에서 제외/);
+   assert.match(japanese,/利用者名義で.*予約が確定/);
+   assert.match(korean,/이용자 이름으로.*예약이 확정/);
+   assert.equal(await page.locator('#titleJa').inputValue(),'別の編集を維持');
+   assert.equal(await page.evaluate(()=>document.documentElement.scrollWidth<=innerWidth),true);
+   assert.equal(writes,0);assert.equal(fixture.checks,0);
+   console.log('PASS '+width+'px grounded assembly, one materials issue, 8 bilingual drafts, no writes');
  }finally{await page.close();}
 }
 

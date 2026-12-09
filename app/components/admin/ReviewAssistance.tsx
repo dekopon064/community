@@ -95,9 +95,34 @@ export function FactAdvice({advice,category,missing,label,apply,jump,disabled}:{
     {rows.filter(r=>r.value).length>1&&<button type="button" className={secondaryButton} disabled={disabled||!checked.length} onClick={()=>apply(checked)}>선택한 제안 초안에 적용</button>}
   </section>;
 }
-type Finding={operation?:string;kind:'fact'|'evidence'|'style';issueKey?:string;comparison?:string;field:keyof CandidateContent;section:string;before:string;after:string;quote:string;reason:string};
+const checks:Record<string,string>={
+  covered:'이미 전달된 활동이므로 원래 문구를 유지해도 됩니다.',
+  quote:'보존된 원문이나 확정값에서 인용 근거를 확인하지 못했습니다.',
+  location_missing:'현재 본문에서 해당 문장을 찾지 못했습니다.',
+  location_multiple:'같은 문장이 여러 위치에 있습니다. 해당 구역을 확인하세요.',
+  source_missing:'이동할 기존 행을 확인하지 못했습니다.',
+  destination_missing:'옮길 위치가 확인되지 않아 기존 행을 유지했습니다.',
+  invalid_target:'목적지에 원문 근거가 없거나 위치 지정과 문장 교체가 섞였습니다.',
+  section:'이동할 구역의 역할을 확인할 수 없습니다.',
+  ambiguous:'연결할 두 위치를 한 쌍으로 특정할 수 없습니다.',
+  payment:'신청 기한·입금 대상·명의 조건이 모두 유지되는지 확인하세요.',
+  photo:'촬영 제외 조건과 사전 요청의 관계를 확인할 수 없습니다.',
+  material:'기존 재료 안내와 반출 제한의 적용 범위가 대응하는지 확인하세요.',
+  window:'두 위치가 겹치거나 한 번에 안전하게 변경할 수 있는 범위를 벗어났습니다.',
+  manual:'AI가 직접 확인을 요청했습니다.',
+  empty:'적용할 문구가 반환되지 않았습니다.',
+  unchanged:'제안 문구가 기존 문구와 같습니다.',
+  instruction:'완성된 문장 대신 편집 지시가 반환됐습니다.',
+  link:'기존 링크가 변경되거나 사라질 수 있습니다.',
+  numbers:'수치 또는 대상별 정원·단위가 유지되는지 확인하세요.',
+  obligation:'보호자·필수·권장 등 적용 조건이 유지되는지 확인하세요.',
+  scope:'기존 조건과 적용 범위가 그대로 유지되는지 자동으로 확인하지 못했습니다.',
+  evidence:'원문에서 사실 관계를 먼저 확인해야 합니다.',
+};
+const operationNames:Record<string,string>={manual:'직접 확인',move_from:'이동할 행',move_to:'이동할 위치',move_target:'목적지 지정',replace:'교체',insert_after:'추가',qualify:'조건 보완',delete_duplicate:'중복 정리'};
+type Finding={guard?:{code:string;operation:string;assessment:keyof typeof priorities};operation?:string;kind:'fact'|'evidence'|'style';issueKey?:string;comparison?:string;field:keyof CandidateContent;section:string;before:string;after:string;quote:string;reason:string};
 function validSuggestion(f:Finding,value:string){
-  if(typeof value!=='string'||typeof f.after!=='string'||f.kind==='evidence'||!f.before?.trim()||value.indexOf(f.before)<0||value.indexOf(f.before)!==value.lastIndexOf(f.before))return false;
+  if(f.guard||typeof value!=='string'||typeof f.after!=='string'||f.kind==='evidence'||!f.before?.trim()||value.indexOf(f.before)<0||value.indexOf(f.before)!==value.lastIndexOf(f.before))return false;
   if(f.operation==='delete_duplicate'){
     const lines=value.split(/\r?\n/),i=lines.indexOf(f.before);
     const key=(line:string)=>line.replaceAll('**','').trim();
@@ -120,7 +145,14 @@ function editsFor(value:string,f:Finding):DraftEdit[]{
   const first=old[0],last=old[old.length-1],end=at+f.before.length-last.length;
   const fromTop=middle.every((s,i)=>next[i]===s);
   const fromBottom=middle.every((s,i)=>next[i+1]===s);
-  if(fromTop===fromBottom)return [];
+  if(fromTop===fromBottom){
+    // Adjacent lines have no intervening text. Only a labelled condition
+    // with a single direction is a reliable boundary.
+    const label=/^[-*•]\s*\**(?:참가 조건|参加条件)\**[:：]/u;
+    if(middle.length||label.test(first)===label.test(last))return [];
+    return label.test(first)?[{at,before:first+'\n',after:''},{at:end,before:last,after:next[0]}]
+      :[{at:end-1,before:'\n'+last,after:''},{at,before:first,after:next[0]}];
+  }
   return fromTop?[{at,before:first+'\n',after:''},{at:end,before:last,after:next[next.length-1]}]
     :[{at:end-1,before:'\n'+last,after:''},{at,before:first,after:next[0]}];
 }
@@ -293,6 +325,7 @@ function EditorialFinding({finding:f,id,version,saved,content,change,locked,last
     finally{pending.current=false;}
   }
   const applicable=validSuggestion(f,saved[f.field]);
+  const conflict=applicable&&!notice&&!qualityPatch(saved,content,f,applied);
   const move=applicable&&f.operation==='relocate'?editsFor(saved[f.field],f):[];
   function editFinding(){
     if(f.before&&content[f.field].split(f.before).length===2){
@@ -323,7 +356,13 @@ function EditorialFinding({finding:f,id,version,saved,content,change,locked,last
   return <div className="my-3 space-y-1 break-words">
     <p>{f.field.endsWith('Ko')?'한국어':'일본어'} · {f.section} · {f.reason}</p>
     {f.quote&&<blockquote>근거 · {f.quote}</blockquote>}{move.length?<MovePreview parts={move}/>:<>{f.before&&<p>검수한 문장 · {f.before}</p>}{applicable&&<p className="whitespace-pre-wrap">{f.operation==='delete_duplicate'?'제안 · 바로 옆에 같은 내용이 있는 중복 행 한 줄 삭제':f.operation==='relocate'?'제안 · 두 위치를 함께 수정합니다.\n'+f.after:'제안 · '+f.after}</p>}</>}
-    {!applicable&&f.kind!=='evidence'&&<p className="text-sm">자동 적용할 수 있는 수정안이 없습니다. 해당 내용을 직접 편집해 주세요.</p>}
+    {f.guard&&checks[f.guard.code]&&<details className="text-sm">
+      <summary className="cursor-pointer py-3 font-semibold">수정안 확인이 필요한 이유</summary>
+      <p>{checks[f.guard.code]}</p>
+      <p>AI 판단 · {priorities[f.guard.assessment]} · {operationNames[f.guard.operation]} ({f.guard.code})</p>
+    </details>}
+    {conflict&&<p role="status">현재 초안과 수정 위치가 겹치거나 편집값이 달라졌습니다. 해당 문장을 확인하세요.</p>}
+    {!applicable&&f.kind!=='evidence'&&f.guard?.code!=='covered'&&<p className="text-sm">자동 적용할 수 있는 수정안이 없습니다. 해당 내용을 직접 편집해 주세요.</p>}
     <div className="flex flex-wrap gap-2">
       <button type="button" className={secondaryButton} disabled={locked} onClick={editFinding}>{f.before?'해당 문장 편집':'해당 구역 편집'}</button>
       {applicable&&<button type="button" className={secondaryButton} disabled={locked||kept||!qualityPatch(saved,content,f,applied)} onClick={apply}>수정안 초안에 적용</button>}

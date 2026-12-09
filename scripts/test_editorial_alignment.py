@@ -245,6 +245,8 @@ class EditorialTests(unittest.TestCase):
             self.assertEqual(json.loads(request['input'][0]['content'])['fullContext'],content)
 
 def safety_packet(case):
+    if case in ('craft','exhibit'):
+        return realistic_packet(case)
     if case=='scope':
         return scope_packet()
     packet=group_packet()
@@ -306,6 +308,53 @@ def scope_packet():
         if r['issueKey']!='payment':
             r['section']='주요 내용' if r['field']=='contentKo' else '主な内容'
     return packet
+
+
+def realistic_packet(case):
+    if case=='exhibit':
+        p=safety_packet('capacity')
+        quote='16세기 조선시대 한양의 흔적을 직접 마주하고'
+        p['source']+='\n'+quote
+        for field,summary,body in [
+                ('contentKo','전문 안내원과 함께 16세기 조선시대 한양의 흔적과 유물 이야기를 살펴보는 전시해설입니다.',
+                 '도시유적을 원형 그대로 보존한 전시관에서 유물 이야기를 들을 수 있습니다.'),
+                ('contentJa','専門案内員とともに16世紀の朝鮮時代の漢陽の痕跡と遺物の物語をたどる展示解説です。',
+                 '都市遺跡を原形のまま保存した展示館で遺物の物語を聞くことができます。')]:
+            p['content']['summary'+field[-2:]]=summary
+            p['content'][field]+='\n'+body
+            p['fixes'].append(dict(result_row(field,body,'',quote,key='view',operation='manual'),
+                                   reason='주요 내용에도 현장에서 유적을 직접 보는 활동을 명시하세요.'))
+        return p
+    p=scope_packet()
+    p['source']+='\n신청 당일 체험비를 입금해주세요.'
+    for field in ('contentKo','contentJa'):
+        ko=field=='contentKo'
+        def find(key,op):
+            return next(r for r in p['fixes'] if r['field']==field and r['issueKey']==key and r['operation']==op)
+        photo=find('photo','move_to')
+        photo['after']=('미리 말씀해 주시면 사진 촬영에서 제외됩니다.' if ko else
+                        '撮影を希望しない場合は、事前にお申し出ください。その場合は撮影対象から除外されます。')
+        pay=find('payment','move_from')
+        dest=find('payment','move_to')
+        if not ko:
+            pay['before']='- **参加条件**：申込当日に体験料をお振り込みください。'
+            dest['before']='**申込当日**に、利用者名義で体験料をお振り込みください。'
+            dest['after']=dest['before']
+        for r in (pay,dest):
+            r.update(kind='style',comparison='wording',quote='신청 당일 체험비를 입금해주세요.')
+        mat=find('materials','replace')
+        broad=('- **참가 조건:** ' if ko else '- **参加条件**：')+mat['after']
+        intro='자개와 프레임은 수시로 바뀝니다.' if ko else '貝片とフレームは随時変わります。'
+        promo='수업 중 홍보용 사진을 촬영해 SNS와 홍보 자료에 사용할 수 있습니다.' if ko else 'クラス中に広報用の写真を撮影し、SNSや広報資料に使用する場合があります。'
+        p['fixes'].extend([dict(mat,issueKey='placement'+field,operation='move_from',before=broad,after=''),
+                           dict(mat,issueKey='placement'+field,operation='move_to',before=intro,after=intro)])
+        venue=find('venue','insert_after')
+        p['content'][field]='\n'.join([
+            '[대상]' if ko else '[対象]', '성인' if ko else '大人',pay['before'],find('photo','move_from')['before'],broad,'',
+            '[주요 내용]' if ko else '[主な内容]',venue['before'],intro+'\\',mat['before'],'',promo+'\\',photo['before'],'',
+            '[신청 방법]' if ko else '[申請方法]',dest['before']+'\\',
+            '입금 확인 후 예약이 확정됩니다.' if ko else '入金確認後に予約が確定します。'])
+    return p
 
 
 class AdviceSafetyTests(unittest.TestCase):
@@ -420,6 +469,96 @@ class AdviceSafetyTests(unittest.TestCase):
                                  for r in result if r.get('issueKey')=='materials'))
             self.assertTrue(any(r.get('issueKey')=='venue' and r['after'] for r in result))
 
+    def test_intent_only_refs_and_independent_languages(self):
+        p=realistic_packet('craft')
+        for r in p['fixes']:
+            if r['operation']=='move_to' and r['issueKey'] in ('photo','payment'):
+                lines=p['content'][r['field']].splitlines()
+                i=next(i for i,line in enumerate(lines,1) if line.rstrip('\\')==r['before'])
+                r.update(before=f'@L{i}',after='',operation='move_target')
+        rows=self.run_packet(p)
+        self.assertEqual(len(rows),8)
+        self.assertEqual(len({r['issueKey'] for r in rows}),4)
+        self.assertEqual(sum(r['operation']=='relocate' for r in rows),6)
+        self.assertTrue(all(r['after'] for r in rows))
+        self.assertNotIn('@L',str(rows))
+        for r in rows:
+            if r['issueKey']=='payment':
+                self.assertTrue(r['after'].endswith('\\'))
+            if r['issueKey']=='photo':
+                self.assertIn('SNS',r['after'])
+        for bad in ('@L99999','@L0'):
+            p['fixes'][3]['before']=bad
+            bad_rows=self.run_packet(p)
+            self.assertTrue(any(r.get('guard',{}).get('code')=='location_missing' for r in bad_rows))
+            self.assertTrue(any(r.get('guard',{}).get('code')=='destination_missing' for r in bad_rows))
+            self.assertTrue(any(r['field']=='contentKo' and r.get('issueKey')=='photo' and r['after'] for r in bad_rows))
+
+    def test_direct_material_pair(self):
+        p=realistic_packet('craft')
+        fixes=[]
+        for lang in ('contentKo','contentJa'):
+            old=next(r for r in p['fixes'] if r['field']==lang and r['issueKey'].startswith('placement') and r['operation']=='move_from')
+            target=next(r for r in p['fixes'] if r['field']==lang and r['issueKey']=='materials')
+            fixes.extend([old,dict(target,issueKey=old['issueKey'],after='',operation='move_target')])
+        p['fixes']=fixes
+        rows=self.run_packet(p)
+        self.assertEqual([(r['kind'],r['operation']) for r in rows],[('fact','relocate')]*2)
+        self.assertEqual(rows[0]['issueKey'],rows[1]['issueKey'])
+        self.assertIn('잔여 재료',rows[0]['after'])
+        self.assertIn('余った材料',rows[1]['after'])
+
+    def test_anchor_and_guard_reason(self):
+        p=realistic_packet('craft')
+        row=p['fixes'][3]
+        p['content']['contentJa']+='\n'+row['before']
+        result=self.run_packet(p)
+        self.assertIn('location_multiple',[r.get('guard',{}).get('code') for r in result])
+        for changes,code in [({'quote':'없는 근거'},'quote'),({'after':''},'empty'),
+                             ({'after':'수정 방향: 바꾸기'},'instruction'),
+                             ({'after':'정원 90명'},'numbers')]:
+            data=safety_packet('capacity')
+            data['fixes']=[dict(data['fixes'][0],**changes)]
+            rejected,=self.run_packet(data)
+            self.assertEqual(rejected['guard']['code'],code)
+            self.assertEqual(rejected['after'],'')
+        row=result_row('contentKo','참여 안내','보호자 010-0000-1111','참여 안내',operation='replace',comparison='summary_omission')
+        result=self.run_packet(dict(fixes=[row],source='참여 안내',content={'contentKo':'참여 안내'}))
+        self.assertNotIn('010-',str(result))
+
+    def test_role_change_guards(self):
+        for before,after in [('일부 장비 대여 가능','장비 전체 대여 가능'),
+              ('어린이만 보호자 동반 필수','모든 참가자는 보호자 동반 필수'),
+              ('해설을 원하는 단체는 예약 필수','단체는 예약 필수'),
+              ('수강료 무료','재료비까지 전체 무료'),('본인만 참여 가능','동반자 참여 가능'),
+              ('1회 예약 5명','총 5명'),('미입금 시 취소됩니다','미입금 시 취소될 수 있습니다'),
+              ('잔여 재료 외부 반출 금지','남은 목재만 외부 반출 금지')]:
+            r=result_row('contentKo',before,after,before,kind='style',comparison='wording',operation='replace')
+            checked,=self.run_packet(dict(content={'contentKo':before},source=before,fixes=[r]))
+            self.assertFalse(checked['after'],before)
+            self.assertIn('guard',checked)
+
+    def test_activity_coverage_is_not_an_exemption(self):
+        p=realistic_packet('exhibit')
+        self.assertTrue(all(r['kind']=='style' for r in self.run_packet(p)))
+        for bad in ('온라인으로만 ', '현장 관람 불가. ', '사전 예약 필수. '):
+            altered=json.loads(json.dumps(p,ensure_ascii=False).replace('도시유적을',bad+'도시유적을'))
+            self.assertTrue(any(r['kind']=='fact' and r['field']=='contentKo' for r in self.run_packet(altered)))
+        p['content']['summaryKo']='별도 전시입니다.'
+        self.assertEqual(sum(r['kind']=='fact' for r in self.run_packet(p)),2)
+
+    def test_same_material_issue_different_ids_and_layout(self):
+        p=realistic_packet('craft')
+        data=json.dumps(p,ensure_ascii=False).replace('체험판','공예판').replace('자개','목재').replace('貝片','木片')
+        data=data.replace('참가 조건:**','참가 조건：**').replace('参加条件**：','参加条件**:')
+        p=json.loads(data)
+        p['fixes'].reverse()
+        rows=self.run_packet(p)
+        self.assertEqual(len(rows),8)
+        self.assertEqual(len({r['issueKey'] for r in rows}),4)
+        self.assertEqual(sum(r['operation']=='relocate' for r in rows),6)
+        self.assertEqual(sum(r['kind']=='fact' for r in rows),6)
+
     def test_explicit_delete(self):
         line='- **문의:** 안내 데스크'
         row=result_row('contentKo',line,'','',kind='style',comparison='wording',operation='delete_duplicate')
@@ -465,6 +604,7 @@ def worker_fixture(sql,case=None):
     def fake(stage,data):
         assert stage=='candidate_quality'
         assert data['facts']['sourceEvidence']==source_evidence(generation)
+        assert data['lineRefs']['contentKo']['@L1']==packet['content']['contentKo'].splitlines()[0][:32]
         assert data['fullContext']==packet['content'] and data['archivedEditorialRules']==policy
         models.append(stage)
         return {'rows':[*packet['fixes'],bad_delete]}
@@ -481,9 +621,11 @@ def worker_fixture(sql,case=None):
     result=read()['result']
     if case:
         entry=next(r for r in sql('select public.quality_batch_catalog()',[]) if r['id']==candidate)
-        assert entry['fact']==(case!='capacity') and models==['candidate_quality'],result
-        assert [r.get('operation') for r in result]=={'empty':['manual']*4,'move':['relocate']*2,'capacity':['replace']*2,'scope':['relocate']*4+['insert_after']+['relocate']*2+['insert_after']}[case],result
+        assert entry['fact']==(case not in ('capacity','exhibit')) and models==['candidate_quality'],result
+        assert [r.get('operation') for r in result]=={'craft':['relocate']*3+['insert_after','relocate','insert_after']+['relocate']*2,'exhibit':['replace']*2+['manual']*2,'empty':['manual']*4,'move':['relocate']*2,'capacity':['replace']*2,'scope':['relocate']*4+['insert_after']+['relocate']*2+['insert_after']}[case],result
         assert sql('select candidate from public.fixture where id=$1',[candidate])==detail
+        if case=='empty':
+            assert all(r['guard']['code']=='empty' for r in result)
         return dict(source=packet['source'],content=packet['content'],result=result,fact=entry['fact'])
     assert len(result)==2 and len({r['issueKey'] for r in result})==1,result
     assert sql('select public.quality_batch_catalog()',[])[0]['fact']
@@ -662,5 +804,5 @@ if __name__=='__main__' and '--sql-fixture' in sys.argv:
             raise RuntimeError(reply['error'])
         return reply.get('value')
     receipt=worker_fixture(query)
-    receipt['safety']={case:worker_fixture(query,case) for case in ('empty','move','capacity','scope')}
+    receipt['safety']={case:worker_fixture(query,case) for case in ('empty','move','capacity','scope','craft','exhibit')}
     print(json.dumps({'receipt':receipt}),flush=True)
