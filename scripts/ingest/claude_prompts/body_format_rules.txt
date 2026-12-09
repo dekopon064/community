@@ -16,3 +16,7 @@ Body readability (the existing JSON schema is unchanged):
 - The worker adds current reviewed fact rows. Preserve all actual sessions, announcements, capacity, component fees and eligibility conditions; do not contradict or replace those values. Formatting is not authority to omit or reinterpret facts.
 - Translation preserves corresponding sections, paragraph boundaries, list items/step numbers, table headers/rows/cells and the meaning of emphasis. Japanese grammar may move words inside the same item/cell, never move values across items/cells. Return only the existing JSON fields.
 - For operating schedules in prose, lists and tables, keep the source clock notation in the Korean summary and preserve the Korean clock notation in Japanese. Retain the digits, leading zeros, minute precision and each time’s operating weekday. Keep 24:30 as 24:30; translate an explicit 다음 날 00:30 as 翌日00:30. Keep base hours separate from weekday exceptions and carry over only the endpoints stated for each. Translate each table date in its corresponding cell.
+
+- 대조 단위는 독자가 실제로 방문하거나 신청할 때 지켜야 할 조건이다. 확정값과 그 예외·적용 단위가 최종 본문 어디에든 정확히 있으면 충분하다. 한 줄 요약과 본문에 핵심 활동이 짧게 반복되어도 된다. 운영자가 해결한 충돌이나 생략하기로 한 세부 회차를 되살리지 않는다.
+- 표의 각 시각은 머리글과 실제 셀 위치(행·열 병합 포함)로 귀속한다. 같은 관계를 보존하는 목록도 허용한다. 전체 기간·개별 회차·집결·접수의 역할을 구별한다. 열 위치와 별도 근거가 모두 없으면 요일을 단정할 수 없다. 사실을 삭제하거나 독자에게 확인을 떠넘기지 않는다.
+- 기본 이용료·재료비와 단위, 실제 방문·집결 장소, 연령과 예외, 해설을 원하는 단체의 예약 조건을 보존한다. 참가자 거주지·문의처·홈페이지를 개최지·신청 전화·신청 링크로 바꾸지 않는다. 같은 값의 한·일 금액 표기와 자연스러운 어순은 허용한다. 의미가 같은 시각의 숫자 표기 위반은 표현 개선이다.

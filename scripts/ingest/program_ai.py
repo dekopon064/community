@@ -133,7 +133,7 @@ def protected_facts(f: dict[str, Any]) -> str:
     return "\n\n".join(reviewed_sections(f).values())
 
 
-def program_input(c: dict[str, Any]) -> str:
+def program_input(c: dict[str, Any], *, reviewing_candidate=False) -> str:
     f = c["facts"]
     # Observed facts are explicitly separate; only the validated current facts are authoritative.
     changed = sorted(k for k in f if f[k] != c["observedFacts"].get(k))
@@ -142,9 +142,10 @@ def program_input(c: dict[str, Any]) -> str:
     from ingest.myseoul_content import schedule_lines
     from ingest.seoul_fact_roles import weekly_input_evidence
     from ingest.seoul_fact_roles import public_roles
-    matrix = weekly_input_evidence(f['description'])
+    matrix = weekly_input_evidence(f['description'], reviewing_candidate=reviewing_candidate)
     view = validation_view(f)
-    return json.dumps({"inputContract": PROGRAM_PROFILE, "factsVersion": c["factsVersion"],
+    from ingest.editorial_evidence import source_evidence
+    return json.dumps({"sourceEvidence":source_evidence(c), "inputContract": PROGRAM_PROFILE, "factsVersion": c["factsVersion"],
         "operatorSupplementedFields": changed, "currentFacts": f,
         "capacityEvidence": view['capacity_raw'], "sessionEvidence": [line for line in schedule_lines(view)
             if line not in view.get('weekly_validation_records', [])],
@@ -238,7 +239,9 @@ def process_seoul_program_job(adapter: ProgramAIAdapter, *, source_item_id: str,
             stage = 'correction'
             metadata = review.prepare(output, c['facts']) if review else None
         stage = 'candidate_completion'
-        result = SeoulCandidateReview.finish(adapter, {**fence, "p_revision": revision}, output, metadata,
+        from ingest.ai_claude import editorial_finish_args
+        completion = {**fence, "p_revision": revision} | editorial_finish_args(c,manual_quality)
+        result = SeoulCandidateReview.finish(adapter, completion, output, metadata,
             mode='program', input_version=c['factsVersion'])
         if not isinstance(result, dict) or result.get("outcome") not in {"inserted", "duplicate"}:
             raise RpcAmbiguous()

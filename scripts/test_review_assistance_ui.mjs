@@ -52,7 +52,8 @@ const retryPreview=process.argv.includes('--retry-preview');
 const batchPreview=process.argv.includes('--candidate-batch-preview');
 const patchPreview=process.argv.includes('--quality-patch-preview');
 const qualityPreview=patchPreview||process.argv.includes('--quality-preview');
-const origin=batchPreview?'http://127.0.0.1:4551':patchPreview?'http://127.0.0.1:4541':qualityPreview?'http://127.0.0.1:4539':retryPreview?'http://127.0.0.1:4526':schedulePreview?'http://127.0.0.1:4512':'http://127.0.0.1:4432';
+const editorialPreview=process.argv.includes('--editorial-preview');
+const origin=editorialPreview?'http://127.0.0.1:4556':batchPreview?'http://127.0.0.1:4551':patchPreview?'http://127.0.0.1:4541':qualityPreview?'http://127.0.0.1:4539':retryPreview?'http://127.0.0.1:4526':schedulePreview?'http://127.0.0.1:4512':'http://127.0.0.1:4432';
 async function respond(u,method,body){
  const url=new URL(u,origin),p=url.pathname;
  const req=new Request(url,{method,headers:{origin,'Content-Type':'application/json'},...(method==='POST'?{body}:{})});
@@ -130,7 +131,7 @@ function manualQualityFixture(){
  }};
 }
 
-function batchFixture(){
+function batchFixture(editorial=null){
  const items=Array.from({length:27},(_,i)=>{
    const detail=structuredClone(workshop);
    detail.id='b0000000-0000-4000-8000-'+String(i+1).padStart(12,'0');
@@ -140,6 +141,14 @@ function batchFixture(){
      quality:[0,1,25,26].includes(i)?'ready':i===2?'incomplete':i===3?'unknown':'complete',fact:false,manual:false,style:false};
    return {row,detail,result:[]};
  });
+ if(editorial){
+   const item=items[4];
+   item.detail.content={...editorial.content,titleKo:'[합성] 단체 해설 예약 조건'};
+   item.detail.source.body=editorial.source;
+   item.row.title=item.detail.content.titleKo;
+   item.row.fact=true;
+   item.result=editorial.result;
+ }
  let selection=[],steps=[],latest=null,individual=null,prepares=0,checks=0;
  const db={async rpc(name,args){
    let data;
@@ -188,6 +197,42 @@ function batchFixture(){
    }
    return null;
  }};
+}
+
+async function editorialReceipt(){
+ return JSON.parse(await readFile(path.join(root,'.next/cache/editorial-test-receipt.json'),'utf8'));
+}
+
+async function checkEditorial(browser,width){
+ const receipt=await editorialReceipt(),fixture=batchFixture(receipt);
+ const page=await browser.newPage({viewport:{width,height:820}});
+ try{
+   await page.route('**/*',async route=>{
+     const req=route.request(),url=new URL(req.url()); if(url.origin!==origin)return route.abort();
+     const reply=await fixture.reply(url,req.method(),req.postData())??await respond(req.url(),req.method(),req.postData());
+     return route.fulfill({status:reply.status,body:Buffer.from(await reply.arrayBuffer()),headers:Object.fromEntries(reply.headers)});
+   });
+   await page.goto(origin);
+   await page.getByRole('button',{name:'AI 결과 후보 검토',exact:true}).click();
+   await page.getByRole('checkbox',{name:'사실 차이 있는 글부터 보기'}).check();
+   const first=page.getByRole('complementary').getByRole('button',{name:/^\[합성\]/}).first();
+   assert.ok((await first.innerText()).includes('단체 해설 예약 조건')); await first.click();
+   const group=page.getByRole('region',{name:'사실 수정 필요 1건',exact:true});
+   await group.getByText('한국어 요약에서 누락 · 한·일 보완').waitFor();
+   const apply=group.getByRole('button',{name:'수정안 초안에 적용'});
+   assert.equal(await apply.count(),2);
+   assert.equal(await group.getByText('근거 · '+receipt.result[0].quote,{exact:true}).count(),2);
+   await apply.first().click();
+   await group.getByText('초안에 적용했습니다.').waitFor();
+   const ko=page.locator('#contentKo'),ja=page.locator('#contentJa');
+   const editorText=el=>el.value??el.textContent;
+   assert.ok((await ko.evaluate(editorText)).includes(receipt.result[0].after));
+   assert.ok((await ko.evaluate(editorText)).includes('10인 이상'));
+   assert.ok((await ja.evaluate(editorText)).includes(receipt.result[1].before));
+   assert.equal(fixture.checks,0);
+   assert.equal(await page.evaluate(()=>document.documentElement.scrollWidth<=innerWidth),true);
+   console.log('PASS '+width+'px persisted receipt, one issue, two fixes, Korean draft only, untouched inquiry condition and Japanese, zero AI calls');
+ }finally{await page.close();}
 }
 
 async function checkBatch(browser,width){
@@ -248,7 +293,7 @@ async function checkManualQuality(browser,width){
    assert.equal(fixture.checks,1);
    assert.equal(await page.locator('#contentJa').innerText(),japanese);
    await button('품질 검수만 다시 실행').click();
-   await panel.getByText('한·일 번역 대조 결과').waitFor();
+   await panel.getByText('한·일 번역 대조 결과').first().waitFor();
    assert.equal(fixture.checks,2);
    assert.equal(await page.locator('#contentJa').innerText(),japanese);
    assert.equal(await page.evaluate(()=>document.documentElement.scrollWidth<=innerWidth),true);
@@ -281,8 +326,8 @@ async function checkManualQuality(browser,width){
  }finally{await page.close();}
 }
 
-if(batchPreview||process.argv.includes('--preview')||schedulePreview||retryPreview||qualityPreview){
- const manual=batchPreview?batchFixture():qualityPreview?manualQualityFixture():null;
+if(editorialPreview||batchPreview||process.argv.includes('--preview')||schedulePreview||retryPreview||qualityPreview){
+ const manual=(editorialPreview||batchPreview)?batchFixture(editorialPreview?await editorialReceipt():null):qualityPreview?manualQualityFixture():null;
  const historical=schedulePreview?historicalFixture(true):null;
  const retry=retryPreview?mixedRetryFixture(assistanceRequest):null;
  const server=createServer(async(req,res)=>{
@@ -369,6 +414,7 @@ if(batchPreview||process.argv.includes('--preview')||schedulePreview||retryPrevi
  const {chromium}=require(process.env.PLAYWRIGHT_MODULE||'playwright');
  const browser=await chromium.launch({executablePath:process.env.TEST_BROWSER_PATH,headless:true});
  try{
+ if(process.argv.includes('--editorial-test'))for(const width of [1280,360])await checkEditorial(browser,width);
  for(const width of [1280,360])await checkBatch(browser,width);
  for(const width of [1280,360])await checkManualQuality(browser,width);
  if(!process.argv.includes('--quality-only')){
@@ -417,14 +463,15 @@ if(batchPreview||process.argv.includes('--preview')||schedulePreview||retryPrevi
  await page.goto(origin);await button('AI 결과 후보 검토').click();
  await page.getByRole('complementary').getByText(workshop.content.titleKo,{exact:true}).click();
  const qualityPanel=page.getByRole('region',{name:'후보 품질 검수'});
- await qualityPanel.getByText('게시 전에 확인할 사실 차이').waitFor();
- assert.deepEqual(await qualityPanel.getByRole('heading',{level:4}).allTextContents(),['게시 전에 확인할 사실 차이','선택 가능한 표현 개선']);
+ await qualityPanel.getByText('사실 수정 필요 2건').waitFor();
+ assert.deepEqual(await qualityPanel.getByRole('heading',{level:4}).allTextContents(),['사실 수정 필요 2건']);
  await qualityPanel.getByRole('button',{name:'해당 문장 편집'}).first().click();
  assert.equal(await page.locator('#summaryKo').evaluate(n=>n===document.activeElement),true);
  await qualityPanel.getByRole('button',{name:'수정안 초안에 적용'}).first().click();
- assert.equal(await page.locator('#summaryKo').inputValue(),quality[0].after);
+ await page.waitForFunction(v=>document.querySelector('#summaryKo').value===v,quality[0].after);
  await page.locator('#summaryJa').fill('手入力の要約');
  await page.waitForFunction(()=>Array.from(document.querySelectorAll('[aria-label="후보 품질 검수"] button')).filter(b=>b.textContent==='수정안 초안에 적용')[1]?.disabled);
+ await qualityPanel.getByText('선택적 표현 개선 1건',{exact:true}).click();
  await qualityPanel.getByRole('button',{name:'현재 문구 유지'}).last().click();
  assert.equal(await page.locator('#summaryJa').inputValue(),'手入力の要約');
  assert.equal(await page.evaluate(()=>document.documentElement.scrollWidth<=innerWidth),true);

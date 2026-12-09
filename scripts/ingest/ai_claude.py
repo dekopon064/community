@@ -44,10 +44,27 @@ SUMMARY_SYSTEM = _load_text("claude_prompts/summary_system.txt").rstrip() + "\n\
 MYSEOUL_FEE_RULES = _load_text("claude_prompts/myseoul_fee_rules.txt")
 SEOUL_SCHEDULE_DISPLAY_RULES = _load_text("claude_prompts/seoul_schedule_display_rules.txt")
 MYSEOUL_SUMMARY_SYSTEM = _load_text("claude_prompts/myseoul_summary_system.txt").rstrip() + "\n\n" + MYSEOUL_FEE_RULES + "\n\n" + BODY_FORMAT_RULES
-PROGRAM_SUMMARY_SYSTEM = _load_text("claude_prompts/program_summary_system.txt").rstrip() + "\n\n" + BODY_FORMAT_RULES + "\n\n" + SEOUL_SCHEDULE_DISPLAY_RULES
-TRANSLATION_SYSTEM = _load_text("claude_prompts/translation_system.txt").rstrip() + "\n\n" + BODY_FORMAT_RULES
+PROGRAM_BODY_SYSTEM = _load_text("claude_prompts/program_summary_system.txt").rstrip() + "\n\n" + BODY_FORMAT_RULES
+PROGRAM_SUMMARY_SYSTEM = PROGRAM_BODY_SYSTEM + "\n\n" + SEOUL_SCHEDULE_DISPLAY_RULES
+TRANSLATION_TERMINOLOGY = _load_text("claude_prompts/translation_terminology.txt").rstrip()
+TRANSLATION_SYSTEM = _load_text("claude_prompts/translation_system.txt").rstrip() + "\n\n" + TRANSLATION_TERMINOLOGY + "\n\n" + BODY_FORMAT_RULES
 SUMMARY_SCHEMA = _load_json("claude_schemas/summary.schema.json")
 TRANSLATION_SCHEMA = _load_json("claude_schemas/translation.schema.json")
+
+
+def quality_editorial_rules(source):
+    from ingest.editorial_evidence import FESTIVAL_SCHEDULE_RULES
+    scoped = {'seoul_culture_portal':FESTIVAL_SCHEDULE_RULES, 'seoul_reservation':SEOUL_SCHEDULE_DISPLAY_RULES,
+              'myseoul_program':MYSEOUL_FEE_RULES}
+    return '\n'.join((BODY_FORMAT_RULES,scoped.get(source,''),TRANSLATION_TERMINOLOGY,glossary_prompt_block()))
+
+
+def editorial_finish_args(context, manual_quality):
+    # An older SQL schema has no editorialEvidence capability. Its existing
+    # completion contract remains usable during a rolling local installation.
+    if manual_quality and 'editorialEvidence' in context:
+        return {'p_editorial_rules':quality_editorial_rules(context['source'])}
+    return {}
 
 
 def summary_system_prompt(body: str, program: bool | str = False) -> str:
@@ -58,6 +75,8 @@ def summary_system_prompt(body: str, program: bool | str = False) -> str:
     # Other sources and legacy/minimal packets retain their current instructions.
     try:
         packet = json.loads(body)
+        if program and packet.get("inputContract") == "review-classification-ai-v1" and "confirmedFestivalSchedule" in packet:
+            return PROGRAM_BODY_SYSTEM
         native = packet.get("nativeConfirmedFacts", {}).get("programFacts") or {}
         if (packet.get("inputContract") == "review-classification-ai-v1"
                 and native.get("schema_version") == "program-scope-v1-local"):

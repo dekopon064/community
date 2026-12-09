@@ -134,7 +134,7 @@ def weekly_schedule(description):
     return None
 
 
-def weekly_input_evidence(description):
+def weekly_input_evidence(description, *, reviewing_candidate=False):
     """Ephemeral AI input from current confirmed text, never observed fallback.
 
     A null is a known empty source cell, not an unknown/missing cell. Historical
@@ -145,6 +145,8 @@ def weekly_input_evidence(description):
     if not source:
         return None
     if source.flattened:
+        if reviewing_candidate:
+            return {'missingCellPositions': True, 'headers': list(source.headers)}
         error = ValidationError('weekly_schedule_source', 'missing_cell_positions')
         error.failure_stage = 'claim'  # Input preparation, before any model call.
         raise error

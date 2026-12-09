@@ -1,0 +1,53 @@
+// In-memory PostgreSQL with actual version, claim, result and catalog functions.
+import assert from 'node:assert/strict';
+import {spawn} from 'node:child_process';
+import {once} from 'node:events';
+import {createRequire} from 'node:module';
+import {readFile,writeFile,mkdir} from 'node:fs/promises';
+import {createInterface} from 'node:readline';
+const require=createRequire(import.meta.url);
+const {PGlite}=require(process.env.PGLITE_MODULE||'@electric-sql/pglite');
+const db=new PGlite();
+const migration=name=>readFile(new URL('../supabase/migrations/'+name,import.meta.url),'utf8');
+try {
+ const baseline=await readFile(new URL('./test_review_assistance_sql.mjs',import.meta.url),'utf8');
+ await db.exec(baseline.split('await db.exec(`')[1].split('`);')[0]);
+ await db.exec(`set search_path=machimoa_review,public;
+ alter table curation_candidates add column id uuid, add column review_status text;
+ alter table processing_jobs add column id uuid, add column claimed_at timestamptz, add column claimed_by text, add column claim_lease_until timestamptz,
+   add column completed_at timestamptz, add column queued_at timestamptz;
+ create table review_classification_candidates(candidate_id uuid, job_id uuid, claimed_at timestamptz);
+ create table program_candidate_inputs(like review_classification_candidates);
+ create table seoul_ai_candidate_reviews(candidate_id uuid, review jsonb);
+ create table seoul_ai_no_retry_attempts(job_id uuid,claimed_at timestamptz,lease_until timestamptz,worker_id text,source_item_id uuid,revision_hash text,attempt text,input_context jsonb,input_snapshot jsonb,closed_at timestamptz);
+ create table public.source_fixture(job uuid,snapshot jsonb);
+ create function machimoa_review.program_no_retry_snapshot(uuid,text) returns jsonb language sql as 'select snapshot from public.source_fixture where job=$1';
+ create or replace function public.admin_review_list(text,integer,integer) returns jsonb language sql as $$
+ select coalesce(jsonb_agg(jsonb_build_object('id',id,'sourceName',candidate#>>'{source,name}')),'[]') from public.fixture where candidate is not null $$;`);
+ for(const name of ['finish_seoul_program_ai','finish_myseoul_program_ai','finish_reclassified_content_ai']){
+   await db.exec(`create function public.${name}(uuid,text,bigint,timestamptz,timestamptz,text,jsonb) returns jsonb language sql as $$ select $7 || '{"outcome":"inserted"}'::jsonb $$`);
+ }
+ const validator=(await migration('20261117114500_program_ai_failure_detail.sql')).split('create function machimoa_review.valid_program_failure_detail')[1].split('create function machimoa_review.fail_program_with_detail')[0];
+ await db.exec('create function machimoa_review.valid_program_failure_detail'+validator);
+ const capture=(await migration('20261117102024_program_ai_terminal_failure.sql')).split('create function machimoa_review.record_program_no_retry')[1].split('revoke all')[0];
+ await db.exec('create function machimoa_review.record_program_no_retry'+capture);
+ for(const name of ['20261202115533_review_assistance.sql','20261208015328_ai_batch_quality_recovery.sql','20261208040628_schedule_excerpt_quality_reconciliation.sql','20261209000001_manual_candidate_quality.sql','20261209000003_candidate_quality_batch.sql','20261209000004_candidate_editorial_evidence.sql']){
+   await db.exec(await migration(name));
+ }
+ const child=spawn('python',['-B','scripts/test_editorial_alignment.py','--sql-fixture'],{stdio:['pipe','pipe','inherit'],env:{...process.env,PYTHONUTF8:'1'}});
+ const exit=once(child,'exit'); let receipt;
+ for await(const line of createInterface({input:child.stdout})){
+   const message=JSON.parse(line);
+   if(message.receipt){receipt=message.receipt;continue;}
+   try{
+     const args=message.args.map(v=>typeof v==='object'?JSON.stringify(v):v);
+     const result=await db.query(message.query,args);
+     child.stdin.write(JSON.stringify({value:Object.values(result.rows[0]??{})[0]??null})+'\n');
+   }catch(error){child.stdin.write(JSON.stringify({error:error.message})+'\n');}
+ }
+ assert.equal((await exit)[0],0);
+ assert.equal(receipt.result.length,2);
+ await mkdir('.next/cache',{recursive:true});
+ await writeFile('.next/cache/editorial-test-receipt.json',JSON.stringify(receipt));
+ console.log('PASS claim snapshot, worker check once, shared bilingual issue, actual receipt/catalog, refresh and duplicate request zero calls');
+}catch(error){console.error(error.message);process.exitCode=1;}finally{await db.close();}

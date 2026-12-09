@@ -231,8 +231,10 @@ class ChatGPTPlanAdapter:
         from ingest.review_assistance import FACT_PROMPT, QUALITY_PROMPT
         instructions={'fact_advice':FACT_PROMPT,'candidate_quality':QUALITY_PROMPT}[stage]
         if stage=='candidate_quality':
-            from ingest.review_assistance import BODY_EDITORIAL_RULES
-            instructions += '\n기존 본문의 편집 기준을 근거로 검수하되 결과는 지정된 검수 스키마로만 반환한다.\n' + BODY_EDITORIAL_RULES
+            from ingest.ai_claude import quality_editorial_rules
+            data=dict(data)
+            rules=data.pop('archivedEditorialRules',None) or quality_editorial_rules(data.get('facts',{}).get('sourceName'))
+            instructions += '\n기존 본문의 편집 기준을 근거로 검수하되 결과는 지정된 검수 스키마로만 반환한다.\n' + rules
         self._reset_job()
         return self._create(stage, json.dumps(data,ensure_ascii=False), instructions)
 

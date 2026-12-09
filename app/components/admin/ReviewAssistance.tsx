@@ -95,7 +95,7 @@ export function FactAdvice({advice,category,missing,label,apply,jump,disabled}:{
     {rows.filter(r=>r.value).length>1&&<button type="button" className={secondaryButton} disabled={disabled||!checked.length} onClick={()=>apply(checked)}>선택한 제안 초안에 적용</button>}
   </section>;
 }
-type Finding={kind:'fact'|'style';field:keyof CandidateContent;section:string;before:string;after:string;quote:string;reason:string};
+type Finding={kind:'fact'|'evidence'|'style';issueKey?:string;comparison?:string;field:keyof CandidateContent;section:string;before:string;after:string;quote:string;reason:string};
 export function qualityPatch(saved:CandidateContent,current:CandidateContent,f:Finding){
   const value=current[f.field];
   if(!f.after||saved[f.field]!==value||!f.before||value.split(f.before).length!==2)return null;
@@ -113,7 +113,7 @@ export function qualityPatch(saved:CandidateContent,current:CandidateContent,f:F
   return next;
 }
 type SchedulePatch={field:'contentJa';before:string;after:string;korean:string;quote:string;reason:string};
-type TranslationCheck={kind:'translation';detail:unknown;anchor?:{line:number;column?:number};possibleLines?:number[];needsSource?:boolean;quote?:string;patch?:SchedulePatch};
+type TranslationCheck={kind:'translation';assessment?:'fact';detail:unknown;anchor?:{line:number;column?:number};possibleLines?:number[];needsSource?:boolean;quote?:string;patch?:SchedulePatch};
 type EditableDraft={id:string;version:string;saved:CandidateContent;content:CandidateContent;change:(c:CandidateContent)=>void;locked:boolean};
 
 function TranslationFinding({finding,id,version,saved,content,change,locked}:EditableDraft&{finding:TranslationCheck}){
@@ -175,9 +175,77 @@ function TranslationFinding({finding,id,version,saved,content,change,locked}:Edi
     <details><summary>검사 상세 보기</summary>{evidence.map((l,i)=><p key={i}>{l}</p>)}</details>
   </li>;
 }
+const comparisonLabels:Record<string,string>={
+  summary_omission:'한국어 요약에서 누락 · 한·일 보완',summary_change:'한국어 요약에서 변경',
+  translation_change:'일본어 번역에서 변경',
+};
+const priorities={fact:'사실 수정 필요',evidence:'원문 근거 확인 필요',style:'선택적 표현 개선'} as const;
+
+function groupFindings(result:(Finding|TranslationCheck)[]){
+  const groups=new Map<string,{kind:keyof typeof priorities;label?:string;rows:(Finding|TranslationCheck)[]}>();
+  result.forEach((finding,index)=>{
+    const kind=finding.kind==='translation'?(finding.patch||finding.assessment==='fact'?'fact':'evidence'):finding.kind;
+    // Only a new check explicitly linking the same grounded issue may group languages.
+    const key=finding.kind!=='translation'&&finding.issueKey
+      ?JSON.stringify([kind,finding.comparison,finding.issueKey,finding.quote]):String(index);
+    const group=groups.get(key)??{kind,label:finding.kind==='translation'?undefined:comparisonLabels[finding.comparison??''],rows:[]};
+    group.rows.push(finding);
+    groups.set(key,group);
+  });
+  return [...groups.entries()];
+}
+
+function EditorialFinding({finding:f,id,version,saved,content,change,locked}:EditableDraft&{finding:Finding}){
+  const [kept,keep]=useState(false),[notice,setNotice]=useState('');
+  const live=useRef<EditableDraft|null>(null),pending=useRef(false);
+  useLayoutEffect(()=>{live.current={id,version,saved,content,change,locked};return ()=>{live.current=null;};},[id,version,saved,content,change,locked]);
+  async function apply(){
+    if(pending.current||locked||kept)return;
+    pending.current=true;
+    try{
+      const res=await fetch('/api/admin/review/candidates/'+id,{credentials:'same-origin',cache:'no-store'});
+      if(!res.ok)throw Error();
+      const {item}=await res.json(),current=live.current;
+      if(!current)return;
+      const next=qualityPatch(saved,current.content,f);
+      if(current.id!==id||current.version!==version||item?.id!==id||item.status!=='pending'||item.version!==version||current.locked||!next){
+        setNotice('후보 버전 또는 편집값이 달라졌습니다. 현재 문장을 확인해 주세요.');return;
+      }
+      current.change(next);setNotice('초안에 적용했습니다.');
+    }catch{if(live.current)setNotice('최신 후보 버전을 확인할 수 없습니다.');}
+    finally{pending.current=false;}
+  }
+  function editFinding(){
+    if(f.before&&content[f.field]===saved[f.field]){
+      editAt(f.field,f.before);
+      return;
+    }
+    if(f.field==='contentKo'||f.field==='contentJa'){
+      const model=readEditor(content[f.field],f.field==='contentKo'?'ko':'ja');
+      const heading=f.section.replace(/^\[|\]$/g,'');
+      const section=model.segments.find(segment=>segment.heading===heading);
+      const leaf=section?.blocks.flatMap(block=>block.leaves)[0];
+      const root=document.getElementById(f.field);
+      const target=leaf&&root?.querySelector<HTMLElement>('[data-editor-leaf="'+leaf.id+'"]');
+      if(target){target.focus();target.scrollIntoView({block:'center'});return;}
+      if(section){editAt(f.field,'['+heading+']');return;}
+    }
+    editAt(f.field,null);
+  }
+  return <div className="my-3 space-y-1 break-words">
+    <p>{f.field.endsWith('Ko')?'한국어':'일본어'} · {f.section} · {f.reason}</p>
+    {f.quote&&<blockquote>근거 · {f.quote}</blockquote>}{f.before&&<p>검수한 문장 · {f.before}</p>}{f.after&&<p>제안 · {f.after}</p>}
+    <div className="flex flex-wrap gap-2">
+      <button type="button" className={secondaryButton} disabled={locked} onClick={editFinding}>{f.before?'해당 문장 편집':'해당 구역 편집'}</button>
+      {f.after&&<button type="button" className={secondaryButton} disabled={locked||kept||!qualityPatch(saved,content,f)} onClick={apply}>수정안 초안에 적용</button>}
+      {f.kind!=='evidence'&&<button type="button" className={secondaryButton} disabled={locked} aria-pressed={kept} onClick={()=>keep(!kept)}>{kept?'현재 문구 유지 선택됨':'현재 문구 유지'}</button>}
+    </div>{notice&&<p role="status">{notice}</p>}
+  </div>;
+}
+
 export function CandidateQuality({id,version,saved,content,change,locked,retry}:{retry?:(run:string)=>void;id:string;version:string;saved:CandidateContent;content:CandidateContent;change:(c:CandidateContent)=>void;locked:boolean}){
   const {response,loaded,error,reload}=useAdvice<Finding|TranslationCheck>('quality',id,version);
-  const [kept,keep]=useState<number[]>([]);
+  const groups=groupFindings(response?.result??[]);
   const retrying=useRef(false);
   const [retryNotice,notify]=useState('');
   const canRequest=loaded&&!error&&(response?.retryAllowed||response?.startAllowed);
@@ -207,18 +275,17 @@ export function CandidateQuality({id,version,saved,content,change,locked,retry}:
       <button type="button" className={secondaryButton} onClick={reload}>검수 결과 다시 확인</button>
       {retryNotice&&<p role="status">{retryNotice}</p>}</>:<>
       {!response.result.length&&<p>이 버전에서 추가로 제안된 문구가 없습니다.</p>}
-      {response.result.some(f=>f.kind==='translation')&&<div><h4 className="font-semibold">한·일 번역 대조 결과</h4><ul>
-        {response.result.filter((f):f is TranslationCheck=>f.kind==='translation').map((finding,i)=><TranslationFinding key={i} finding={finding} id={id} version={version} saved={saved} content={content} change={change} locked={locked}/>)}
-      </ul></div>}
-      {(['fact','style'] as const).map(kind=>{
-        const rows=response.result!.filter((f):f is Finding=>f.kind!=='translation').map((f,i)=>({f,i})).filter(x=>x.f.kind===kind);
-        return rows.length>0&&<div key={kind}><h4 className="font-semibold">{kind==='fact'?'게시 전에 확인할 사실 차이':'선택 가능한 표현 개선'}</h4>
-        {rows.map(({f,i})=>{const patch=qualityPatch(saved,content,f);
-          return <div key={i} className="my-3 space-y-1 break-words"><p>{f.field.endsWith('Ko')?'한국어':'일본어'} · {f.section} · {f.reason}</p>
-            {f.quote&&<blockquote>근거 · {f.quote}</blockquote>}<p>검수한 문장 · {f.before}</p>{f.after&&<p>제안 · {f.after}</p>}
-            <div className="flex flex-wrap gap-2"><button type="button" className={secondaryButton} disabled={locked} onClick={()=>editAt(f.field,content[f.field]===saved[f.field]?f.before:null)}>해당 문장 편집</button>
-            {f.after&&<button type="button" className={secondaryButton} disabled={locked||kept.includes(i)||!patch} onClick={()=>patch&&change(patch)}>수정안 초안에 적용</button>}
-            <button type="button" className={secondaryButton} disabled={locked} aria-pressed={kept.includes(i)} onClick={()=>keep(v=>v.includes(i)?v.filter(key=>key!==i):[...v,i])}>{kept.includes(i)?'현재 문구 유지 선택됨':'현재 문구 유지'}</button></div></div>;})}</div>;
+      {(['fact','evidence','style'] as const).map(kind=>{
+        const items=groups.filter(([,g])=>g.kind===kind);
+        if(!items.length)return null;
+        const title=priorities[kind]+' '+items.length+'건';
+        const body=items.map(([key,group])=><article key={key} className="my-3 border-t pt-2">
+          {group.label&&<h5 className="font-semibold">{group.label}</h5>}
+          {group.rows.map((f,i)=>f.kind==='translation'?<ul key={i}><li>한·일 번역 대조 결과</li><TranslationFinding finding={f} {...{id,version,saved,content,change,locked}}/></ul>:
+            <EditorialFinding key={i} finding={f} {...{id,version,saved,content,change,locked}}/>)}
+        </article>);
+        return kind==='style'?<details key={kind}><summary>{title}</summary>{body}</details>:
+          <section key={kind} aria-label={title}><h4 className="font-semibold">{title}</h4>{body}</section>;
       })}</>}
   </section>;
 }

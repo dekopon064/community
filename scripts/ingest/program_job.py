@@ -73,7 +73,8 @@ def process_program_job(adapter: ProgramAIAdapter, *, source_item_id: str, revis
         stage = "candidate_completion"
         args = {**fence, "p_revision": revision, "p_facts_version": c["factsVersion"], "p_output": output}
         if metadata is None:
-            result = adapter.invoke(f"finish_{rpc_source}_ai", args)
+            from ingest.ai_claude import editorial_finish_args
+            result = adapter.invoke(f"finish_{rpc_source}_ai", args | editorial_finish_args(c,manual_quality))
         else:
             result = adapter.invoke("finish_program_ai_candidate_review", {**args, "p_source": c["source"], "p_review": metadata})
         if not isinstance(result, dict) or result.get("outcome") not in {"inserted", "duplicate"}:

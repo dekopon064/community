@@ -131,8 +131,9 @@ class ClaudeContractTests(unittest.TestCase):
                 "0029db23cc1676650f860f3f4e5d0cc86e7b58452d922e795a21502073e71739"
             ),
             PROMPTS / "translation_system.txt": (
-                "94c1efa51c7245c1fbcc17f3db1a3ae3ddf99b35d5cdf641a05ece4553cfc2b6"
+                "fa230848c0bb786ce7b0466e86be4d4d061ece37b094e6e07fb6eeb8e67513ec"
             ),
+            PROMPTS / "translation_terminology.txt": "85db66207cbf607e799c9d15e85c71b935d9ba4adf7b22e3351326434d97ffc8",
             SCHEMAS / "summary.schema.json": (
                 "2614036b7da2dd9373ca4c135544a364ca22db50bcd5c9bef671cc88c38343de"
             ),
