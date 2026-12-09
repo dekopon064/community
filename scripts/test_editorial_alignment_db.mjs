@@ -23,7 +23,7 @@ try {
  create table public.source_fixture(job uuid,snapshot jsonb);
  create function machimoa_review.program_no_retry_snapshot(uuid,text) returns jsonb language sql as 'select snapshot from public.source_fixture where job=$1';
  create or replace function public.admin_review_list(text,integer,integer) returns jsonb language sql as $$
- select coalesce(jsonb_agg(jsonb_build_object('id',id,'sourceName',candidate#>>'{source,name}')),'[]') from public.fixture where candidate is not null $$;`);
+ select coalesce(jsonb_agg(jsonb_build_object('id',id,'sourceName',candidate#>>'{source,name}')),'[]') from (select * from public.fixture where candidate is not null order by ctid offset $2 limit $3) page $$;`);
  for(const name of ['finish_seoul_program_ai','finish_myseoul_program_ai','finish_reclassified_content_ai']){
    await db.exec(`create function public.${name}(uuid,text,bigint,timestamptz,timestamptz,text,jsonb) returns jsonb language sql as $$ select $7 || '{"outcome":"inserted"}'::jsonb $$`);
  }

@@ -244,13 +244,92 @@ class EditorialTests(unittest.TestCase):
             self.assertIn(TRANSLATION_TERMINOLOGY,translation_system_prompt())
             self.assertEqual(json.loads(request['input'][0]['content'])['fullContext'],content)
 
-def worker_fixture(sql):
+def safety_packet(case):
+    packet=group_packet()
+    fixes=[]
+    if case=='capacity':
+        source='개인 : 총 15명 정원 / 단체 : 총 30명 정원'
+        ko='정원은 개인 해설 15명, 단체 해설 30명입니다.'
+        ja='定員は個人向けの回が15名、団体向けの回が30名です。'
+        for field,before,after in [('contentKo',ko,'정원은 개인 15명, 단체 30명입니다.'),
+                                   ('contentJa',ja,'定員は個人15名、団体30名です。')]:
+            fixes.append(dict(result_row(field,before,after,source,comparison='summary_change',operation='replace'),
+                              reason='별도 회차로 오해할 수 있습니다.'))
+    else:
+        source='사진 촬영을 원하지 않는 경우 사전에 말씀해 주시면 제외해드립니다.'
+        for field,fragment,anchor,suffix in [
+                ('contentKo','- **참가 조건:** 제외해드립니다.','촬영을 원하지 않으면 미리 말씀해 주세요.',' 사진 촬영 대상에서 제외해 드립니다.'),
+                ('contentJa','- **参加条件**：除外します。','撮影を希望しない場合は、事前にお申し出ください。','撮影対象から除外します。')]:
+            value=anchor+'\n'+('[대상]\n성인\n' if field.endswith('Ko') else '[対象]\n大人\n')+fragment
+            if field.endswith('Ko'):
+                ko=value
+            else:
+                ja=value
+            for before,after,operation in [(fragment,'','move_from'),(anchor,anchor+suffix,'move_to')]:
+                fixes.append(dict(result_row(field,before,after if case=='move' else '',source,
+                                              operation=operation if case=='move' else 'replace'),
+                                  reason='촬영 제외 안내가 참가 조건으로 잘못 분리됐습니다.'))
+    packet.update(source=source,fixes=fixes)
+    packet['content'].update(contentKo='[주요 내용]\n'+ko, contentJa='[主な内容]\n'+ja)
+    return packet
+
+
+class AdviceSafetyTests(unittest.TestCase):
+    def run_packet(self,packet):
+        provider=Mock()
+        provider.return_value.review_advice.return_value={'rows':packet['fixes']}
+        rows=quality_rows(provider,packet['source'],{},packet['content'],{})
+        provider.return_value.review_advice.assert_called_once()
+        return rows
+
+    def test_manual(self):
+        packet=safety_packet('empty')
+        for after in ('',' \n','수정 방향: 촬영 안내를 보완','촬영 조건을 추가해 주세요',packet['fixes'][1]['before']):
+            packet['fixes'][1]['after']=after
+            rows=self.run_packet(packet)
+            self.assertEqual(len(rows),4)
+            self.assertTrue(all(r['kind']=='fact' and not r['after'] and r['operation']=='manual' for r in rows))
+
+    def test_move(self):
+        packet=safety_packet('move')
+        ko,ja=self.run_packet(packet)
+        self.assertIn('사진 촬영 대상에서 제외해 드립니다.',ko['after'])
+        self.assertIn('성인',ko['after'])
+        self.assertNotIn('참가 조건',ko['after'])
+        self.assertIn('撮影対象から除外します。',ja['after'])
+        packet['fixes'][1]['after']=''
+        rows=self.run_packet(packet)
+        self.assertEqual([r['operation'] for r in rows],['manual','manual','relocate'])
+        packet['fixes'].pop(0)
+        self.assertEqual(self.run_packet(packet)[0]['operation'],'manual')
+
+    def test_capacity(self):
+        packet=safety_packet('capacity')
+        self.assertEqual([r['kind'] for r in self.run_packet(packet)],['style','style'])
+        for suffix in (' 별도 회차 예약 필수',' 회당',' 단체 15명'):
+            ko=packet['fixes'][0]
+            changed=dict(ko,before=ko['before']+suffix)
+            self.assertEqual(self.run_packet(dict(packet,fixes=[changed],content={'contentKo':changed['before']}))[0]['kind'],'fact')
+        for old,new in [('15명','18명'),('15명','30명'),('개인','총')]:
+            before=ko['before'].replace(old,new)
+            self.assertEqual(self.run_packet(dict(packet,fixes=[dict(ko,before=before)],content={'contentKo':before}))[0]['kind'],'fact')
+        another=json.loads(json.dumps(packet,ensure_ascii=False).replace('15','12').replace('30','26'))
+        self.assertEqual([r['kind'] for r in self.run_packet(another)],['style','style'])
+
+    def test_explicit_delete(self):
+        line='- **문의:** 안내 데스크'
+        row=result_row('contentKo',line,'','',kind='style',comparison='wording',operation='delete_duplicate')
+        for suffix,expected in [('\n- 문의: 안내 데스크','delete_duplicate'),('','manual'),('\n[다른 장소]\n- 문의: 안내 데스크','manual')]:
+            self.assertEqual(self.run_packet(dict(content={'contentKo':line+suffix},fixes=[row],source='안내'))[0]['operation'],expected)
+
+
+def worker_fixture(sql,case=None):
     def rpc(name,args):
         assert name in {'assistance_quality_take','assistance_finish','assistance_quality_failed','assistance_read','assistance_quality_prepare',
                         'quality_batch_prepare','quality_batch_claim','quality_batch_step','quality_batch_take','quality_batch_status'}
         return sql('select public.'+name+'('+','.join(key+'=> $'+str(n) for n,key in enumerate(args,1))+')',list(args.values()))
 
-    packet=group_packet()
+    packet=safety_packet(case) if case else group_packet()
     unique='신청기간: 2026-10-01 ~ 2026-10-12'
     packet['content']['contentKo']+='\n'+unique
     packet['content']['contentJa']+='\n申請期間: 2026-10-01 ～ 2026-10-12'
@@ -296,6 +375,12 @@ def worker_fixture(sql):
     assert rpc('assistance_quality_prepare',dict(p_id=candidate,p_version=version,p_run=run))
     assert worker.quality_retry(run)['code']=='completed'
     result=read()['result']
+    if case:
+        entry=next(r for r in sql('select public.quality_batch_catalog()',[]) if r['id']==candidate)
+        assert entry['fact']==(case!='capacity') and models==['candidate_quality'],result
+        assert [r.get('operation') for r in result]=={'empty':['manual']*4,'move':['relocate']*2,'capacity':['replace']*2}[case],result
+        assert sql('select candidate from public.fixture where id=$1',[candidate])==detail
+        return dict(source=packet['source'],content=packet['content'],result=result,fact=entry['fact'])
     assert len(result)==2 and len({r['issueKey'] for r in result})==1,result
     assert sql('select public.quality_batch_catalog()',[])[0]['fact']
     assert worker.quality_retry(run)['code']=='queue_snapshot_changed' and models==['candidate_quality']
@@ -472,4 +557,6 @@ if __name__=='__main__' and '--sql-fixture' in sys.argv:
         if 'error' in reply:
             raise RuntimeError(reply['error'])
         return reply.get('value')
-    print(json.dumps({'receipt':worker_fixture(query)}),flush=True)
+    receipt=worker_fixture(query)
+    receipt['safety']={case:worker_fixture(query,case) for case in ('empty','move','capacity')}
+    print(json.dumps({'receipt':receipt}),flush=True)

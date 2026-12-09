@@ -52,7 +52,8 @@ const retryPreview=process.argv.includes('--retry-preview');
 const batchPreview=process.argv.includes('--candidate-batch-preview');
 const patchPreview=process.argv.includes('--quality-patch-preview');
 const qualityPreview=patchPreview||process.argv.includes('--quality-preview');
-const partialPreview=process.argv.includes('--partial-preview');
+const safetyPreview=process.argv.includes('--safety-preview');
+const partialPreview=safetyPreview||process.argv.includes('--partial-preview');
 const recheckPreview=partialPreview||process.argv.includes('--recheck-preview');
 const editorialPreview=recheckPreview||process.argv.includes('--editorial-preview');
 const previewPort=Number(process.env.EDITORIAL_PREVIEW_PORT||4563);
@@ -253,6 +254,71 @@ async function editorialReceipt(){
  return JSON.parse(await readFile(path.join(root,'.next/cache/editorial-test-receipt.json'),'utf8'));
 }
 
+function safetyFixture(receipt){
+ const fixture=batchFixture(receipt);
+ for(const [i,caseName,title] of [[0,'capacity','인사도시유적전시관'],[1,'empty','자개 원데이클래스 · 빈 수정안'],[2,'move','자개 원데이클래스 · 안내 이동']]){
+   const item=fixture.items[i],data=receipt.safety[caseName];
+   item.detail.content={...data.content,titleKo:'[합성] '+title};
+   item.detail.source.body=data.source;
+   Object.assign(item.row,{title:item.detail.content.titleKo,quality:'complete',fact:data.fact,style:!data.fact});
+   item.result=data.result;
+ }
+ return fixture;
+}
+
+async function checkSafety(browser,width){
+ const fixture=safetyFixture(await editorialReceipt());
+ const page=await browser.newPage({viewport:{width,height:820}});
+ page.setDefaultTimeout(6000);
+ try{
+   await page.route('**/*',async route=>{
+     const req=route.request(),url=new URL(req.url());
+     if(url.origin!==origin)return route.abort();
+     const reply=await fixture.reply(url,req.method(),req.postData())??await respond(req.url(),req.method(),req.postData());
+     return route.fulfill({status:reply.status,body:Buffer.from(await reply.arrayBuffer()),headers:Object.fromEntries(reply.headers)});
+   });
+   await page.goto(origin);
+   await page.getByRole('button',{name:'AI 결과 후보 검토',exact:true}).click();
+   await page.getByRole('checkbox',{name:'사실 차이 있는 글부터 보기'}).check();
+   const titles=page.getByRole('complementary').getByRole('button',{name:/^\[합성\]/});
+   await titles.first().click();
+   assert.match(await titles.first().innerText(),/빈 수정안/);
+   const facts=page.getByRole('region',{name:'사실 수정 필요 1건',exact:true});
+   await facts.getByText(/자동 적용할 수 있는/).first().waitFor();
+   const apply=facts.getByRole('button',{name:'수정안 초안에 적용'});
+   assert.equal(await apply.count(),0);
+   await facts.getByRole('button',{name:'해당 문장 편집'}).first().click();
+   assert.match(await page.evaluate(()=>document.activeElement.value??document.activeElement.textContent),/제외해드립니다/);
+   await facts.getByRole('button',{name:'해당 문장 편집'}).nth(1).click();
+   assert.ok(await page.evaluate(()=>!!document.activeElement.closest('#contentKo')));
+   await titles.filter({hasText:'인사도시유적전시관'}).click();
+   await page.getByText('선택적 표현 개선 1건',{exact:true}).click();
+   assert.equal(await facts.count(),0);
+   await titles.filter({hasText:'안내 이동'}).click();
+   await apply.first().waitFor();
+   assert.equal(await apply.count(),2);
+   const ko=page.locator('#contentKo'),ja=page.locator('#contentJa');
+   const text=el=>el.value??el.textContent;
+   const original=await ja.evaluate(text);
+   const version=fixture.items[2].detail.version;
+   fixture.items[2].detail.version='c'.repeat(64);
+   await apply.first().click();
+   await facts.getByText(/후보 버전 또는 편집값이 달라졌습니다/).waitFor();
+   assert.match(await ko.evaluate(text),/참가 조건/);
+   fixture.items[2].detail.version=version;
+   await apply.first().click();
+   await facts.getByText('초안에 적용했습니다.').waitFor();
+   assert.match(await ko.evaluate(text),/사진 촬영 대상에서 제외해 드립니다/);
+   assert.doesNotMatch(await ko.evaluate(text),/참가 조건/);
+   assert.match(await ko.evaluate(text),/성인/);
+   assert.equal(await ja.evaluate(text),original);
+   assert.equal(await apply.first().isDisabled(),true);
+   assert.equal(await page.evaluate(()=>document.documentElement.scrollWidth<=innerWidth),true);
+   assert.equal(fixture.checks,0);
+   console.log('PASS '+width+'px empty blocked, direct edit, style sorting, atomic Korean draft only');
+ }finally{await page.close();}
+}
+
 async function checkEditorial(browser,width){
  const receipt=await editorialReceipt(),fixture=batchFixture(receipt);
  const page=await browser.newPage({viewport:{width,height:820}});
@@ -331,7 +397,9 @@ async function checkPartial(browser,width,failedOnly){
    const manual=panel.getByRole('region',{name:'원문 근거 확인 필요 1건'});
    await manual.getByText(/원문에서 인용 근거를 확인할 수 없습니다/).waitFor();
    assert.equal(await manual.getByRole('button',{name:'수정안 초안에 적용'}).count(),0);
-   assert.equal(await panel.getByRole('button',{name:'수정안 초안에 적용'}).count(),5);
+   // The synthetic list renames titleKo. Its old suggestion has no target.
+   assert.equal(await panel.getByRole('button',{name:'수정안 초안에 적용'}).count(),4);
+   await panel.getByText(/자동 적용할 수 있는 수정안이 없습니다/).waitFor();
    assert.ok(!(await panel.innerText({timeoutMs:2000})).includes('가짜 원문 인용'));
    await manual.getByRole('button',{name:'해당 문장 편집'}).press('Enter');
    assert.ok(await page.locator('#contentJa').evaluate(el=>el.contains(document.activeElement)));
@@ -484,7 +552,7 @@ async function checkManualQuality(browser,width){
 }
 
 if(editorialPreview||batchPreview||process.argv.includes('--preview')||schedulePreview||retryPreview||qualityPreview){
- const manual=(editorialPreview||batchPreview)?batchFixture(editorialPreview?await editorialReceipt():null,recheckPreview,partialPreview):qualityPreview?manualQualityFixture():null;
+ const manual=safetyPreview?safetyFixture(await editorialReceipt()):(editorialPreview||batchPreview)?batchFixture(editorialPreview?await editorialReceipt():null,recheckPreview,partialPreview):qualityPreview?manualQualityFixture():null;
  const historical=schedulePreview?historicalFixture(true):null;
  const retry=retryPreview?mixedRetryFixture(assistanceRequest):null;
  const server=createServer(async(req,res)=>{
@@ -571,6 +639,8 @@ if(editorialPreview||batchPreview||process.argv.includes('--preview')||scheduleP
  const {chromium}=require(process.env.PLAYWRIGHT_MODULE||'playwright');
  const browser=await chromium.launch({executablePath:process.env.TEST_BROWSER_PATH,headless:true});
  try{
+ if(process.argv.includes('--editorial-test')||process.argv.includes('--safety-only'))for(const width of [1280,360])await checkSafety(browser,width);
+ if(!process.argv.includes('--safety-only')){
  if(process.argv.includes('--editorial-test'))for(const width of [1280,360])for(const failedOnly of [true,false])await checkPartial(browser,width,failedOnly);
  if(process.argv.includes('--editorial-test'))for(const width of [1280,360])await checkRecheck(browser,width);
  if(process.argv.includes('--editorial-test'))for(const width of [1280,360])await checkEditorial(browser,width);
@@ -645,6 +715,7 @@ if(editorialPreview||batchPreview||process.argv.includes('--preview')||scheduleP
    await checkHistoricalBatch(browser,width,'oldContext');
    await checkMixedRetry({browser,width,origin,respond,assistanceRequest});
    for(const single of [false,true])await checkManualRetry({browser,width,origin,respond,assistanceRequest,single,diagnostics:receiptFixture()});
+ }
  }
  }
  }finally{await browser.close();}

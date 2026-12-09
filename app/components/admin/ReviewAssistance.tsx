@@ -95,11 +95,28 @@ export function FactAdvice({advice,category,missing,label,apply,jump,disabled}:{
     {rows.filter(r=>r.value).length>1&&<button type="button" className={secondaryButton} disabled={disabled||!checked.length} onClick={()=>apply(checked)}>선택한 제안 초안에 적용</button>}
   </section>;
 }
-type Finding={kind:'fact'|'evidence'|'style';issueKey?:string;comparison?:string;field:keyof CandidateContent;section:string;before:string;after:string;quote:string;reason:string};
+type Finding={operation?:string;kind:'fact'|'evidence'|'style';issueKey?:string;comparison?:string;field:keyof CandidateContent;section:string;before:string;after:string;quote:string;reason:string};
+function validSuggestion(f:Finding,value:string){
+  if(typeof value!=='string'||typeof f.after!=='string'||f.kind==='evidence'||!f.before?.trim()||value.indexOf(f.before)<0||value.indexOf(f.before)!==value.lastIndexOf(f.before))return false;
+  if(f.operation==='delete_duplicate'){
+    const lines=value.split(/\r?\n/),i=lines.indexOf(f.before);
+    const key=(line:string)=>line.replaceAll('**','').trim();
+    return f.kind==='style'&&f.field.startsWith('content')&&!f.after&&i>=0&&/^- [^:：\n]{1,32}[:：].+$/u.test(f.before)
+      &&[lines[i-1],lines[i+1]].some(line=>line&&key(line)===key(f.before));
+  }
+  return (!f.operation||['replace','qualify','insert_after','relocate'].includes(f.operation))
+    &&!!f.after.trim()&&f.after.trim()!==f.before.trim()
+    &&!(/^(?:수정안|수정 방향|수정 지시|修正案)[:：]|(?:수정|추가|삭제|변경|교체)해\s*주세요[.!]?$|(?:修正|変更)してください。?$/.test(f.after.trim()));
+}
+
 export function qualityPatch(saved:CandidateContent,current:CandidateContent,f:Finding){
   const value=current[f.field];
-  if(!f.after||saved[f.field]!==value||!f.before||value.split(f.before).length!==2)return null;
-  const replace=(text:string)=>text.replace(f.before,()=>f.after);
+  if(saved[f.field]!==value||!validSuggestion(f,value))return null;
+  const replace=(text:string)=>{
+    if(f.operation!=='delete_duplicate')return text.replace(f.before,()=>f.after);
+    const index=text.indexOf(f.before),end=index+f.before.length;
+    return text.slice(0,index)+text.slice(end).replace(/^\r?\n/,'');
+  };
   const next={...current,[f.field]:replace(value)};
   const suffix=f.field.endsWith('Ko')?'Ko':'Ja';
   const summary=('summary'+suffix) as keyof CandidateContent,body=('content'+suffix) as keyof CandidateContent;
@@ -107,6 +124,7 @@ export function qualityPatch(saved:CandidateContent,current:CandidateContent,f:F
     if(current[body]!==saved[body]||current[body].split(current[summary]).length!==2)return null;
     next[body]=current[body].replace(current[summary],()=>next[summary]);
   }else if(f.field===body&&current[summary].includes(f.before)){
+    if(f.operation==='delete_duplicate')return null;
     if(current[summary]!==saved[summary]||current[summary].split(f.before).length!==2)return null;
     next[summary]=replace(current[summary]);
   }
@@ -222,8 +240,18 @@ function EditorialFinding({finding:f,id,version,saved,content,change,locked,last
     }catch{if(live.current)setNotice('최신 후보 버전을 확인할 수 없습니다.');}
     finally{pending.current=false;}
   }
+  const applicable=validSuggestion(f,saved[f.field]);
   function editFinding(){
-    if(f.before&&content[f.field]===saved[f.field]){
+    if(f.before&&content[f.field].split(f.before).length===2){
+      // The visual editor strips list markers and emphasis from textContent.
+      if(f.field==='contentKo'||f.field==='contentJa'){
+        const body=content[f.field],start=body.indexOf(f.before),end=start+f.before.length;
+        const model=readEditor(body,f.field==='contentKo'?'ko':'ja');
+        const leaf=model.leaves
+          .find(l=>l.start<end&&l.end>start);
+        const target=leaf&&document.getElementById(f.field)?.querySelector<HTMLElement>('[data-editor-leaf="'+leaf.id+'"]');
+        if(target){target.focus();target.scrollIntoView({block:'center'});return;}
+      }
       editAt(f.field,f.before);
       return;
     }
@@ -241,10 +269,11 @@ function EditorialFinding({finding:f,id,version,saved,content,change,locked,last
   }
   return <div className="my-3 space-y-1 break-words">
     <p>{f.field.endsWith('Ko')?'한국어':'일본어'} · {f.section} · {f.reason}</p>
-    {f.quote&&<blockquote>근거 · {f.quote}</blockquote>}{f.before&&<p>검수한 문장 · {f.before}</p>}{f.after&&<p>제안 · {f.after}</p>}
+    {f.quote&&<blockquote>근거 · {f.quote}</blockquote>}{f.before&&<p>검수한 문장 · {f.before}</p>}{applicable&&<p className="whitespace-pre-wrap">{f.operation==='delete_duplicate'?'제안 · 바로 옆에 같은 내용이 있는 중복 행 한 줄 삭제':f.operation==='relocate'?'제안 · 두 위치를 함께 수정합니다.\n'+f.after:'제안 · '+f.after}</p>}
+    {!applicable&&f.kind!=='evidence'&&<p className="text-sm">자동 적용할 수 있는 수정안이 없습니다. 해당 내용을 직접 편집해 주세요.</p>}
     <div className="flex flex-wrap gap-2">
       <button type="button" className={secondaryButton} disabled={locked} onClick={editFinding}>{f.before?'해당 문장 편집':'해당 구역 편집'}</button>
-      {f.after&&<button type="button" className={secondaryButton} disabled={locked||kept||!qualityPatch(saved,content,f)} onClick={apply}>수정안 초안에 적용</button>}
+      {applicable&&<button type="button" className={secondaryButton} disabled={locked||kept||!qualityPatch(saved,content,f)} onClick={apply}>수정안 초안에 적용</button>}
       {f.kind!=='evidence'&&<button type="button" className={secondaryButton} disabled={locked} aria-pressed={kept} onClick={()=>keep(!kept)}>{kept?'현재 문구 유지 선택됨':'현재 문구 유지'}</button>}
     </div>{notice&&<p role="status">{notice}</p>}
   </div>;

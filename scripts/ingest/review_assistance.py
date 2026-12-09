@@ -15,7 +15,11 @@ translationChecks는 이번 점검에서 확인한 기계적 차이다. 대응�
 alreadyChecked의 같은 필드·구절·검사 목적만 중복 검수에서 제외한다. 앞뒤 문장, 다른 언어·필드, 다른 목적의 문제는 독립적으로 확인한다.
 field는 해당 언어와 필드, section은 구역명, before는 현재 필드에서 유일하게 식별되는 원문 그대로의 구절이다.
 누락은 고칠 문장에 연결한다. quote는 보존 원문 또는 확정 사실값의 짧은 연속 인용이다. 표현 개선만 제안하고 원문 인용이 필요 없으면 quote를 비운다.
-reason은 운영자가 읽을 한국어 설명, after는 적용 가능한 해당 언어의 교체문 또는 빈 문자열이다.
+reason은 운영자가 읽을 한국어 설명, 각 언어를 독립 판정한다. fact는 인용 근거와 완성본의 구체적 차이 및 방문·신청에 미치는 영향을 reason에 적는다.
+개인·단체 등 대상별 정원이 맞고 표현상 별도 회차처럼 읽힐 가능성만 있으면 wording 또는 지적 없음. 별도 회차 예약 의무를 명시하거나 적용 단위·인원·권장과 필수를 바꾸면 fact. 원문으로 판정할 수 없으면 source_check.
+after는 그대로 적용할 완성 문구다. 수정 지시나 빈 replace 금지. 불확실하면 manual과 빈 after를 사용한다.
+같은 구역에 완전히 중복된 독립 행만 delete_duplicate와 빈 after로 삭제한다. 다른 역할의 조건은 삭제하지 않는다.
+잘못 분리된 조건을 옮길 때 같은 언어·필드·issueKey·인용으로 move_from(기존 조건 행 전체, 빈 after), move_to(정확한 목적 문장과 원문 의미를 보존한 완성문)를 함께 낸다. 목적 문장은 유지하고 옮길 내용을 명시해 덧붙인다.
 인원·기한·예외를 임의 변경하지 않는다. 문제 없는 후보는 빈 rows만 반환한다.
 점검 대상은 시스템 보충까지 끝난 완성본이다. 별도로 다시 표시될 행을 가정하지 않는다. 중복 지적은 같은 언어의 서로 다른 두 위치에서 대상·역할·단위·조건까지 같은 완전한 정보가 반복될 때만 wording으로 한다. 유일한 확정값을 제거하거나 의무를 권고로 완화하지 않는다.
 방문·신청을 바꾸는 기한, 필수 준비물, 취소·중단 조건 등만 중요 누락으로 본다. 목적지 접근에 필수인 경우 외에는 상세 교통 경로, 전시물 조작법, 홍보 문구, 개별 부가 프로그램, 일반 사이트 안내를 복원하지 않는다. 근거가 상충하면 source_check로 남긴다.
@@ -292,6 +296,71 @@ def _unsafe_edit(before, after):
     return bool(numbers(before)-numbers(after))
 
 
+def _capacity_pairs(text):
+    # A deliberately closed grammar. Extra qualifications, reservation duties,
+    # scope words and any unrelated clause prevent a proof of equivalence.
+    text = re.sub(r'[\s*]', '', text).strip('-')
+    pair = r'(개인|단체|個人|団体)(?:해설|向けの回)?(?:은|는|が|は|:|：)?(?:총|計)?(\d+)(?:명|名|人)(?:정원)?'
+    if not re.fullmatch(r'(?:(?:정원|定員)[은는は:：]?)?'+pair+r'(?:[,、/]|및|と)'+pair+r'(?:입니다|です)?[.。]?',text):
+        return None
+    roles = {'個人':'개인','団体':'단체'}
+    pairs = {roles.get(role,role):int(n) for role,n in re.findall(pair,text)}
+    return pairs if len(pairs)==2 else None
+
+
+def _duplicate_line(body, before):
+    # Only sibling labelled rows. A different heading/list may change scope.
+    lines=body.splitlines()
+    if before not in lines or not re.fullmatch(r'- [^:：\n]{1,32}[:：].+',before):
+        return False
+    index=lines.index(before)
+    key=lambda line: line.replace('**','').strip()
+    return any(0 <= i < len(lines) and key(lines[i])==key(before) for i in (index-1,index+1))
+
+
+def _manual(row):
+    row['after']=''
+    if 'operation' in row:
+        row['operation']='manual'
+
+
+def _finish_moves(rows,content):
+    # Build a single atomic replacement from two verified anchors. The model
+    # cannot rewrite the text between them or remove an orphaned source.
+    moves={}
+    for row in rows:
+        if row.get('operation') in ('move_from','move_to'):
+            key=(row['field'],row['issueKey'],row['quote'])
+            moves.setdefault(key,[]).append(row)
+    for (field,_,quote),group in moves.items():
+        src=next((r for r in group if r['operation']=='move_from'),None)
+        dst=next((r for r in group if r['operation']=='move_to'),None)
+        if len(group)==2 and src and dst and quote and field.startswith('content'):
+            body=content[field]
+            old,anchor,new=src['before'],dst['before'],dst['after']
+            fragment=re.fullmatch(r'- (?:참가 조건|参加条件)[:：]\s*(.+)',old.replace('**',''))
+            start,end=body.index(old),body.index(anchor)
+            lo,hi=min(start,end),max(start+len(old),end+len(anchor))
+            window=body[lo:hi]
+            compact=lambda s: re.sub(r'\s','',s)
+            if (fragment and old in body.splitlines() and not src['after'] and src['kind']==dst['kind']=='fact'
+                    and src['comparison']==dst['comparison'] and len(window)<=1200
+                    and (start+len(old)<=end or end+len(anchor)<=start)
+                    and new.startswith(anchor) and len(compact(fragment[1]))>=4
+                    and compact(new[len(anchor):]).endswith(compact(fragment[1]))
+                    and (field.endswith('Ja') or compact(fragment[1]) in compact(quote))
+                    and not _unsafe_edit(fragment[1],new[len(anchor):])):
+                # Keep intervening headings, other conditions and paragraph boundaries.
+                replacement=(window[len(old):].removeprefix('\n')[:-len(anchor)]+new if start<end
+                             else new+window[len(anchor):-len(old)].removesuffix('\n'))
+                if len(replacement)<=1200 and _verified_location(body,window):
+                    dst.update(operation='relocate',before=window,after=replacement)
+                    rows.remove(src)
+                    continue
+        for row in group:
+            _manual(row)
+
+
 def quality_rows(model, source, facts, content, previous, *, editorial_rules=None):
     checked = reviewed_excerpts(content, previous)
     def unchecked_text(field, text):
@@ -337,13 +406,13 @@ def quality_rows(model, source, facts, content, previous, *, editorial_rules=Non
             kinds={'summary_omission':'fact','summary_change':'fact','translation_change':'fact','source_check':'evidence','wording':'style'}
             if (kinds.get(comparison) != row['kind'] or not re.fullmatch(r'[A-Za-z0-9_-]{1,64}', row['issueKey'])
                     or row['basis'] not in ('source','weekday_assignment')
-                    or operation not in ('insert_after','qualify','replace','manual')
+                    or operation not in ('insert_after','qualify','replace','manual','delete_duplicate','move_from','move_to')
                     or comparison=='translation_change' and not field.endswith('Ja')):
                 raise QualityInputError('invalid_review')
         if field not in content or row['kind'] not in ('fact','style','evidence') or not row['reason'].strip() or not row['section'].strip():
             raise QualityInputError('invalid_review')
         permitted = evidence + ([content.get('contentKo',''),content.get('titleKo','')] if comparison=='translation_change' else [])
-        if before and before in content[field] and _duplicate_advice(row,content[field]):
+        if operation!='delete_duplicate' and before and before in content[field] and _duplicate_advice(row,content[field]):
             continue
         matched = _source_quote(quote, permitted)
         location = _verified_location(content[field], before)
@@ -372,8 +441,27 @@ def quality_rows(model, source, facts, content, previous, *, editorial_rules=Non
                                  after='', reason=' '.join(reasons)))
             continue
         row['quote'] = matched
+        if operation=='delete_duplicate':
+            if (field.startswith('content') and row['kind']=='style' and not row['after']
+                    and _duplicate_line(content[field],before)):
+                verified.append(row)
+                continue
+            _manual(row)
         if row['kind']=='evidence' or operation=='manual':
-            row['after']=''
+            _manual(row)
+        if (comparison in ('summary_change','translation_change') and row['basis']=='source'
+                and operation in ('replace','manual')
+                and (pairs:=_capacity_pairs(before)) and pairs==_capacity_pairs(matched)
+                and (not row['after'] or pairs==_capacity_pairs(row['after']))):
+            row.update(kind='style',comparison='wording',reason='대상별 정원은 일치합니다. 필요하면 구분을 더 명확하게 표시하세요.')
+        if _capacity_pairs(before) and row['after'] and _capacity_pairs(row['after'])!=_capacity_pairs(before):
+            _manual(row)
+        if (not row['after'].strip() or before.strip()==row['after'].strip()
+                or re.search(r'^(?:수정안|수정 방향|수정 지시|修正案)[:：]|(?:수정|추가|삭제|변경|교체)해\s*주세요[.!]?$|(?:修正|変更)してください。?$',row['after'].strip())):
+            if operation!='move_from' or row['after']:
+                _manual(row)
+        if row.get('operation')=='manual':
+            operation='manual'
         if row.get('basis')=='weekday_assignment' and row['kind']!='style':
             from ingest.editorial_evidence import schedule_assignment
             attribution=schedule_assignment(row,facts)
@@ -401,13 +489,16 @@ def quality_rows(model, source, facts, content, previous, *, editorial_rules=Non
             amended=iter(row['after'])
             if not all(char in amended for char in before):
                 row['after']=''
-        elif comparison=='summary_omission':
+        elif comparison=='summary_omission' and operation=='replace' and not row['after'].startswith(before):
             row['after']=''
         if _unsafe_edit(before,row['after']):
             row['after']=''
             row['reason']='기존 조건이나 수치가 달라질 수 있어 해당 문장을 직접 확인해 주세요.'
         if row['after'] and (re.findall(r'https?://[^\s)]+',before)!=re.findall(r'https?://[^\s)]+',row['after']) or before==row['after']):
             row['after']=''
+        if not row['after'] and row.get('operation')!='move_from':
+            _manual(row)
+    _finish_moves(verified,content)
     return sorted(verified,key=lambda row:('fact','evidence','style').index(row['kind']))
 
 def review_saved(db,result,context,output,previous):
