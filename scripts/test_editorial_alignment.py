@@ -216,7 +216,8 @@ class EditorialTests(unittest.TestCase):
 
 def worker_fixture(sql):
     def rpc(name,args):
-        assert name in {'assistance_quality_take','assistance_finish','assistance_quality_failed','assistance_read','assistance_quality_prepare'}
+        assert name in {'assistance_quality_take','assistance_finish','assistance_quality_failed','assistance_read','assistance_quality_prepare',
+                        'quality_batch_prepare','quality_batch_claim','quality_batch_step','quality_batch_take','quality_batch_status'}
         return sql('select public.'+name+'('+','.join(key+'=> $'+str(n) for n,key in enumerate(args,1))+')',list(args.values()))
 
     packet=group_packet()
@@ -279,7 +280,78 @@ def worker_fixture(sql):
         assert (row['fact'],row['manual'],row['style'])==(fact,manual,style)
     assert len(models)==1
 
-    return dict(source=packet['source'],content=packet['content'],result=result)
+    from unittest.mock import patch
+    # A saved Dilkusha-like report, with stale editorial rules and one bilingual condition.
+    prior=[dict(result[0],issueKey='issue_'+str(i),kind='fact' if i<4 else 'style',
+                comparison='summary_omission' if i<4 else 'wording') for i in range(15)]
+    sql("update machimoa_review.review_assistance set result=$1 where item=$2",[prior,candidate])
+    def prepare(previous):
+        attempt=str(uuid4())
+        assert rpc('assistance_quality_prepare',dict(p_id=candidate,p_version=version,p_run=attempt,p_previous=previous))
+        return attempt
+    first,second=prepare(run),prepare(run)
+    def recheck(stage,data):
+        assert stage=='candidate_quality' and data['fullContext']==packet['content']
+        assert data['facts']['sourceEvidence']==source_evidence(generation)
+        assert data['archivedEditorialRules']=='최신 점검 기준'
+        assert data['content']==packet['content'] and not data['alreadyChecked']
+        current=read()
+        assert current['pending'] and not current['retryAllowed'] and current['result']==prior
+        models.append(stage)
+        return {'rows':None if len(models)==2 else packet['fixes']}
+    provider.review_advice.side_effect=recheck
+    with patch('ingest.ai_claude.quality_editorial_rules',return_value='최신 점검 기준'):
+        failed=worker.quality_retry(first)
+        assert failed['code']=='quality_item',failed
+        retained=read()
+        assert retained['result']==prior and retained['retryAllowed'] and retained['qualityFailure']=='invalid_review'
+        assert worker.quality_retry(second)['code']=='queue_snapshot_changed'
+        assert worker.quality_retry(first)['code']=='queue_snapshot_changed' and len(models)==2
+        successful=prepare(first)
+        assert worker.quality_retry(successful)['code']=='completed'
+        assert read()['result']==result and not read()['qualityFailure'] and read()['retryAllowed']
+        assert sql('select result from machimoa_review.quality_history where item=$1 and run=$2',[candidate,run])==prior
+        assert sql('select length(check_digest) from machimoa_review.review_assistance where item=$1',[candidate])==64
+    assert len(models)==3 and sql('select candidate from public.fixture where id=$1',[candidate])==detail
+
+    # Five untouched and fifteen completed. Leave two completed candidates unselected.
+    ids=[]
+    for i in range(20):
+        item=str(uuid4())
+        ids.append(item)
+        sql("insert into machimoa_review.curation_candidates(id,review_status) values($1,'pending')",[item])
+        sql('insert into public.fixture(id,candidate) values($1,$2)',[item,{**detail,'id':item}])
+        sql('insert into machimoa_review.review_classification_candidates values($1,$2,$3)',[item,job,ctx['claimedAt']])
+        if i>=5:
+            sql("insert into machimoa_review.review_assistance(kind,item,version,run,input,result,started) values('quality',$1,$2,$3,'{}',$4,true)",
+                [item,version,str(uuid4()),prior])
+    catalog={r['id']:r for r in sql('select public.quality_batch_catalog()',[]) if r['id'] in ids}
+    assert sum(r['quality']=='ready' for r in catalog.values())==5
+    assert sum(bool(r['retryAllowed']) for r in catalog.values())==15
+    batch=str(uuid4())
+    assert rpc('quality_batch_prepare',dict(p_run=batch,p_items=[catalog[item] for item in ids[:18]]))
+    def empty(stage,data):
+        assert stage=='candidate_quality' and data['fullContext']==packet['content']
+        models.append(stage)
+        return {'rows':[]}
+    provider.review_advice.side_effect=empty
+    counts=worker.quality_batch(batch)
+    assert counts['counts']['completed']==18,counts
+    assert worker.quality_batch(batch)['code']=='queue_snapshot_changed'
+    steps=rpc('quality_batch_status',dict(p_run=batch))
+    assert len(steps)==18 and sum(s['recheck'] for s in steps)==13
+    for i,item in enumerate(ids):
+        assert rpc('assistance_read',dict(p_kind='quality',p_id=item,p_version=version))['result']==([] if i<18 else prior)
+    assert len(models)==21
+    # Lost receipt: keep the last success readable, block replay even on another tab.
+    uncertain=prepare(successful)
+    assert rpc('assistance_quality_take',dict(p_run=uncertain))['recheck']
+    assert read()['pending'] and read()['result']==result and not read()['retryAllowed']
+    assert not rpc('assistance_quality_prepare',dict(p_id=candidate,p_version=version,p_run=str(uuid4()),p_previous=uncertain))
+    sql('update public.fixture set candidate=$1 where id=$2',[{**detail,'version':'d'*64},candidate])
+    assert not rpc('assistance_finish',dict(p_kind='quality',p_id=candidate,p_version=version,p_run=uncertain,p_result=[]))
+    assert read()['result']==result and len(models)==21
+    return dict(source=packet['source'],content=packet['content'],result=result,prior=retained['result'])
 
 
 if __name__=='__main__' and '--sql-fixture' in sys.argv:

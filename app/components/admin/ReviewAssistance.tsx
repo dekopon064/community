@@ -56,7 +56,7 @@ export function AdviceBatch({locked,start,status}:{locked:boolean;start:(id:stri
     <p role="status">{message||status}</p>
   </section>;
 }
-type Result<T>={startAllowed?:boolean;legacyRecovery?:boolean;qualityFailure?:string|null;retryAllowed?:boolean;started:boolean;result:T[]|null;category?:string;version?:string};
+type Result<T>={lastRun?:string;pending?:boolean;startAllowed?:boolean;legacyRecovery?:boolean;qualityFailure?:string|null;retryAllowed?:boolean;started:boolean;result:T[]|null;category?:string;version?:string};
 export function useAdvice<T>(kind:string,id:string,version:string){
   const [loaded,set]=useState<{url:string;data:Result<T>|null}|null>(null),[error,fail]=useState(false),[refresh,bump]=useState(0);
   const url='?'+new URLSearchParams({kind,id,version});
@@ -114,9 +114,14 @@ export function qualityPatch(saved:CandidateContent,current:CandidateContent,f:F
 }
 type SchedulePatch={field:'contentJa';before:string;after:string;korean:string;quote:string;reason:string};
 type TranslationCheck={kind:'translation';assessment?:'fact';detail:unknown;anchor?:{line:number;column?:number};possibleLines?:number[];needsSource?:boolean;quote?:string;patch?:SchedulePatch};
-type EditableDraft={id:string;version:string;saved:CandidateContent;content:CandidateContent;change:(c:CandidateContent)=>void;locked:boolean};
+async function verifyCheck(id:string,version:string,lastRun?:string){
+  if(!lastRun)return;
+  const current=await request('?'+new URLSearchParams({kind:'quality',id,version}));
+  if(current?.lastRun!==lastRun||current.pending)throw Error('stale check');
+}
+type EditableDraft={lastRun?:string;id:string;version:string;saved:CandidateContent;content:CandidateContent;change:(c:CandidateContent)=>void;locked:boolean};
 
-function TranslationFinding({finding,id,version,saved,content,change,locked}:EditableDraft&{finding:TranslationCheck}){
+function TranslationFinding({finding,id,version,saved,content,change,locked,lastRun}:EditableDraft&{finding:TranslationCheck}){
   const [notice,setNotice]=useState(''),[kept,keep]=useState(false),[checking,setChecking]=useState(false);
   const live=useRef<{content:CandidateContent;locked:boolean}|null>(null),pending=useRef(false);
   useLayoutEffect(()=>{live.current={content,locked};return ()=>{live.current=null;};},[content,locked]);
@@ -132,6 +137,7 @@ function TranslationFinding({finding,id,version,saved,content,change,locked}:Edi
     try{
       const r=await fetch('/api/admin/review/candidates/'+id,{credentials:'same-origin',cache:'no-store'});
       if(!r.ok)throw Error();
+      await verifyCheck(id,version,lastRun);
       const {item}=await r.json();
       if(!live.current)return;
       const next=patchFor(live.current.content);
@@ -195,7 +201,7 @@ function groupFindings(result:(Finding|TranslationCheck)[]){
   return [...groups.entries()];
 }
 
-function EditorialFinding({finding:f,id,version,saved,content,change,locked}:EditableDraft&{finding:Finding}){
+function EditorialFinding({finding:f,id,version,saved,content,change,locked,lastRun}:EditableDraft&{finding:Finding}){
   const [kept,keep]=useState(false),[notice,setNotice]=useState('');
   const live=useRef<EditableDraft|null>(null),pending=useRef(false);
   useLayoutEffect(()=>{live.current={id,version,saved,content,change,locked};return ()=>{live.current=null;};},[id,version,saved,content,change,locked]);
@@ -205,6 +211,7 @@ function EditorialFinding({finding:f,id,version,saved,content,change,locked}:Edi
     try{
       const res=await fetch('/api/admin/review/candidates/'+id,{credentials:'same-origin',cache:'no-store'});
       if(!res.ok)throw Error();
+      await verifyCheck(id,version,lastRun);
       const {item}=await res.json(),current=live.current;
       if(!current)return;
       const next=qualityPatch(saved,current.content,f);
@@ -248,41 +255,45 @@ export function CandidateQuality({id,version,saved,content,change,locked,retry}:
   const groups=groupFindings(response?.result??[]);
   const retrying=useRef(false);
   const [retryNotice,notify]=useState('');
-  const canRequest=loaded&&!error&&(response?.retryAllowed||response?.startAllowed);
+  const canRequest=loaded&&!error&&!response?.pending&&(response?.retryAllowed||response?.startAllowed);
+  const dirty=JSON.stringify(content)!==JSON.stringify(saved);
   async function retryReview(){
-    if(!retry||locked||retrying.current||!canRequest)return;
+    if(!retry||locked||dirty||retrying.current||!canRequest)return;
     retrying.current=true;
     try{
       const run=crypto.randomUUID();
       const receipt=await request('',{method:'POST',headers:{'Content-Type':'application/json'},
-        body:JSON.stringify({kind:'quality_retry',id,version,run})});
+        body:JSON.stringify({kind:'quality_retry',id,version,run,lastRun:response?.lastRun})});
       if(receipt.run!==run)throw Error();
       retry(run);
-      notify('품질 검수 요청 · 최신 기록에서 결과를 확인하세요.');
+      notify('');
     }catch{notify('후보 버전과 최신 검수 상태를 확인해 주세요.');}
     finally{retrying.current=false;reload();}
   }
   return <section tabIndex={-1} aria-label="후보 품질 검수" className="my-5 space-y-3 border-y py-4">
     <h3 className="font-semibold">후보 품질 검수</h3>
-    {!response?.result?<><p role="status">{error?'품질 검수 기록 조회 실패':!loaded?'품질 검수 기록 조회 중':response?.startAllowed?'후보 생성 완료 · AI 점검 전':'후보 생성 완료 · 현재 버전 품질 검수 미완료'}</p>
+    {response?.result?<p role="status">{error?'최신 점검 기록 조회 실패':response.pending?'재점검 진행 중 또는 결과 확인 필요 · 기존 결과 유지':response.qualityFailure?'재점검 실패 · 기존 결과 유지':'AI 점검 완료'}</p>:<p role="status">{error?'품질 검수 기록 조회 실패':!loaded?'품질 검수 기록 조회 중':response?.startAllowed?'후보 생성 완료 · AI 점검 전':'후보 생성 완료 · 현재 버전 품질 검수 미완료'}</p>}
       {response?.qualityFailure&&<p>{response.qualityFailure==='unanchored_quality_review'?'검수 제안과 원문 인용이 일치하지 않습니다.':response.qualityFailure==='invalid_review'?'검수 응답 형식을 확인해 주세요.':response.qualityFailure==='provider_stop'?'PC 실행기의 인증과 사용량 한도를 확인하세요.':'검수에 필요한 원문 근거를 확인해 주세요.'}</p>}
       {loaded&&!error&&!response&&<p>현재 후보 버전의 점검에 필요한 원문·확정 사실 기록을 확인할 수 없습니다.</p>}
-      {canRequest&&JSON.stringify(content)!==JSON.stringify(saved)&&<p>편집 중인 내용을 비공개 저장한 뒤 해당 버전을 점검하세요.</p>}
-      {response?.started&&!response.qualityFailure&&!response.legacyRecovery&&<p>검수 시작 기록이 있고 완료 결과가 없습니다. 최신 기록을 확인하세요.</p>}
+      {canRequest&&dirty&&<p>편집 중인 내용을 비공개 저장한 뒤 해당 버전을 점검하세요.</p>}
+      {!response?.result&&response?.started&&!response.qualityFailure&&!response.legacyRecovery&&<p>검수 시작 기록이 있고 완료 결과가 없습니다. 최신 기록을 확인하세요.</p>}
       {response?.legacyRecovery&&<p>이전 검수는 결과 불명으로 기록돼 있습니다. 이전 실행 종료가 확인되어 이 후보의 품질 검수만 한 번 요청할 수 있습니다.</p>}
+      {response?.result&&canRequest&&!dirty&&<p className="text-sm">저장된 한·일 후보를 최신 기준으로 다시 점검합니다. 새 결과가 저장될 때까지 기존 결과는 유지됩니다.</p>}
+      {response?.result&&!response.pending&&!error&&!canRequest&&<p>현재 후보 버전과 원문·확정 사실을 확인해 주세요. 재점검할 수 없는 상태입니다.</p>}
       {canRequest&&!retry&&<p>관리자 화면 상단에서 PC 실행기 연결과 진행 중인 작업을 확인하세요.</p>}
-      {canRequest&&<button type="button" className={secondaryButton} disabled={locked||!retry||JSON.stringify(content)!==JSON.stringify(saved)} onClick={retryReview}>{response?.startAllowed?'이 후보 AI 점검':response?.legacyRecovery?'품질 검수 1회 다시 요청':'품질 검수만 다시 실행'}</button>}
+      {canRequest&&<button type="button" className={secondaryButton} disabled={locked||!retry||dirty} onClick={retryReview}>{response?.startAllowed?'이 후보 AI 점검':response?.result?'이 후보 AI 다시 점검':response?.legacyRecovery?'품질 검수 1회 다시 요청':'품질 검수만 다시 실행'}</button>}
       <button type="button" className={secondaryButton} onClick={reload}>검수 결과 다시 확인</button>
-      {retryNotice&&<p role="status">{retryNotice}</p>}</>:<>
+      {retryNotice&&<p role="status">{retryNotice}</p>}
+      {response?.result&&<>
       {!response.result.length&&<p>이 버전에서 추가로 제안된 문구가 없습니다.</p>}
       {(['fact','evidence','style'] as const).map(kind=>{
         const items=groups.filter(([,g])=>g.kind===kind);
         if(!items.length)return null;
         const title=priorities[kind]+' '+items.length+'건';
-        const body=items.map(([key,group])=><article key={key} className="my-3 border-t pt-2">
+        const body=items.map(([key,group])=><article key={(response.lastRun??'')+key} className="my-3 border-t pt-2">
           {group.label&&<h5 className="font-semibold">{group.label}</h5>}
-          {group.rows.map((f,i)=>f.kind==='translation'?<ul key={i}><li>한·일 번역 대조 결과</li><TranslationFinding finding={f} {...{id,version,saved,content,change,locked}}/></ul>:
-            <EditorialFinding key={i} finding={f} {...{id,version,saved,content,change,locked}}/>)}
+          {group.rows.map((f,i)=>f.kind==='translation'?<ul key={i}><li>한·일 번역 대조 결과</li><TranslationFinding finding={f} {...{id,version,saved,content,change}} locked={locked||!!response.pending} lastRun={response.lastRun}/></ul>:
+            <EditorialFinding key={i} finding={f} {...{id,version,saved,content,change}} locked={locked||!!response.pending} lastRun={response.lastRun}/>)}
         </article>);
         return kind==='style'?<details key={kind}><summary>{title}</summary>{body}</details>:
           <section key={kind} aria-label={title}><h4 className="font-semibold">{title}</h4>{body}</section>;

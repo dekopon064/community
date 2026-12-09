@@ -52,8 +52,9 @@ const retryPreview=process.argv.includes('--retry-preview');
 const batchPreview=process.argv.includes('--candidate-batch-preview');
 const patchPreview=process.argv.includes('--quality-patch-preview');
 const qualityPreview=patchPreview||process.argv.includes('--quality-preview');
-const editorialPreview=process.argv.includes('--editorial-preview');
-const origin=editorialPreview?'http://127.0.0.1:4556':batchPreview?'http://127.0.0.1:4551':patchPreview?'http://127.0.0.1:4541':qualityPreview?'http://127.0.0.1:4539':retryPreview?'http://127.0.0.1:4526':schedulePreview?'http://127.0.0.1:4512':'http://127.0.0.1:4432';
+const recheckPreview=process.argv.includes('--recheck-preview');
+const editorialPreview=recheckPreview||process.argv.includes('--editorial-preview');
+const origin=recheckPreview?'http://127.0.0.1:4559':editorialPreview?'http://127.0.0.1:4556':batchPreview?'http://127.0.0.1:4551':patchPreview?'http://127.0.0.1:4541':qualityPreview?'http://127.0.0.1:4539':retryPreview?'http://127.0.0.1:4526':schedulePreview?'http://127.0.0.1:4512':'http://127.0.0.1:4432';
 async function respond(u,method,body){
  const url=new URL(u,origin),p=url.pathname;
  const req=new Request(url,{method,headers:{origin,'Content-Type':'application/json'},...(method==='POST'?{body}:{})});
@@ -131,7 +132,7 @@ function manualQualityFixture(){
  }};
 }
 
-function batchFixture(editorial=null){
+function batchFixture(editorial=null,rechecks=false){
  const items=Array.from({length:27},(_,i)=>{
    const detail=structuredClone(workshop);
    detail.id='b0000000-0000-4000-8000-'+String(i+1).padStart(12,'0');
@@ -149,25 +150,38 @@ function batchFixture(editorial=null){
    item.row.fact=true;
    item.result=editorial.result;
  }
+ if(rechecks){
+   items.length=20;
+   items.forEach(({row},i)=>Object.assign(row,i>=15?{quality:'ready'}:
+     {quality:'complete',retained:true,retryAllowed:true,lastRun:crypto.randomUUID()}));
+   const item=items[4];
+   item.detail.content.titleKo=item.row.title='[합성] 딜쿠샤 전시해설 사전예약 (12월)';
+   item.row.style=true;
+   item.result=editorial.prior;
+ }
  let selection=[],steps=[],latest=null,individual=null,prepares=0,checks=0;
+ const simulation={fail:false};
  const db={async rpc(name,args){
    let data;
    const item=items.find(it=>it.row.id===args.p_id);
    if(name==='quality_batch_catalog')data=items.map(it=>it.row);
    else if(name==='quality_batch_prepare'){
-     prepares++;selection=args.p_items;steps=selection.map(r=>({...r,state:'waiting'}));data=true;
+     prepares++;selection=args.p_items;steps=selection.map(r=>{
+       assert.equal(r.lastRun,items.find(it=>it.row.id===r.id).row.lastRun);
+       return {...r,recheck:!!r.lastRun,state:'waiting'};
+     });data=true;
    }else if(name==='assistance_quality_prepare'){
-     data=item?.row.quality==='ready'&&item.row.version===args.p_version;
+     data=(item?.row.quality==='ready'||(item?.row.retryAllowed&&args.p_previous===item.row.lastRun))&&item.row.version===args.p_version;
      if(data)individual={run:args.p_run,item};
    }else if(name==='quality_batch_status')data=steps;
    else if(name==='admin_review_list')data=items.slice(args.p_offset,args.p_offset+25).map(it=>it.row);
    else if(name==='admin_review_detail')data=item.detail;
-   else if(name==='assistance_read')data=item.row.quality==='ready'?{startAllowed:true,started:false,result:null}:{started:true,result:item.result};
+   else if(name==='assistance_read')data=item.row.quality==='ready'?{startAllowed:true,started:false,result:null}:{started:true,result:item.result,lastRun:item.row.lastRun,retryAllowed:item.row.retryAllowed,qualityFailure:item.failure};
    else return rpc.rpc(name,args);
    return {data,error:null};
  }};
  const dependencies={...deps,client:()=>db,store:()=>new DatabaseReviewStore(db)};
- return {items,get checks(){return checks;},get prepares(){return prepares;},async reply(url,method,body){
+ return {items,simulation,get checks(){return checks;},get prepares(){return prepares;},async reply(url,method,body){
    const req=new Request(url,{method,headers:{origin,'Content-Type':'application/json'},...(method==='POST'?{body}:{})});
    if(url.pathname==='/api/admin/review-assistance'&&(['quality','quality_batch'].includes(url.searchParams.get('kind'))||method==='POST'&&['quality_batch','quality_retry'].includes(JSON.parse(body).kind)))return assistanceRequest(req,dependencies);
    if(url.pathname==='/api/admin/review'&&url.searchParams.get('kind')==='candidates')return listReviews(req,dependencies);
@@ -175,7 +189,18 @@ function batchFixture(editorial=null){
    if(url.pathname==='/fixture-pc/run'){
      if(grant.command.kind==='quality_retry'){
        assert.equal(grant.requestId,individual?.run);
-       individual.item.row.quality='complete';individual.item.result=[];individual=null;checks++;
+       const {item}=individual;
+       individual=null;checks++;
+       if(rechecks){
+         item.row.lastRun=grant.requestId;
+         item.failure=simulation.fail?'invalid_review':null;
+         item.row.quality=simulation.fail?'incomplete':'complete';
+         if(simulation.fail){
+           latest={requestId:grant.requestId,command:grant.command,state:'stopped',code:'quality_item',counts:{completed:0}};
+           return json({busy:false,run:latest});
+         }
+         item.row.style=false;item.row.fact=true;item.result=editorial.result;
+       }else{item.row.quality='complete';item.result=[];}
        latest={requestId:grant.requestId,command:grant.command,state:'completed',code:'completed',counts:{completed:1}};
        return json({busy:false,run:latest});
      }
@@ -188,6 +213,11 @@ function batchFixture(editorial=null){
      if(latest?.state==='running'){
        for(const s of steps){
          const item=items.find(i=>i.row.id===s.id);checks++;
+         if(rechecks){
+           Object.assign(item.row,{quality:'complete',lastRun:crypto.randomUUID(),retained:true,retryAllowed:true,
+             fact:item===items[4],style:false});
+           item.failure=null;item.result=item.row.fact?editorial.result:[];s.state='completed';continue;
+         }
          const fact=item===items[26];s.state='completed';item.row.quality='complete';item.row.fact=fact;
          item.row.style=!fact;item.result=quality.filter(f=>f.kind===(fact?'fact':'style'));
        }
@@ -232,6 +262,54 @@ async function checkEditorial(browser,width){
    assert.equal(fixture.checks,0);
    assert.equal(await page.evaluate(()=>document.documentElement.scrollWidth<=innerWidth),true);
    console.log('PASS '+width+'px persisted receipt, one issue, two fixes, Korean draft only, untouched inquiry condition and Japanese, zero AI calls');
+ }finally{await page.close();}
+}
+
+async function checkRecheck(browser,width){
+ const fixture=batchFixture(await editorialReceipt(),true);
+ const page=await browser.newPage({viewport:{width,height:820}});
+ page.setDefaultTimeout(8000);
+ try{
+   await page.route('**/*',async route=>{
+     const req=route.request(),url=new URL(req.url());if(url.origin!==origin)return route.abort();
+     const reply=await fixture.reply(url,req.method(),req.postData())??await respond(req.url(),req.method(),req.postData());
+     await route.fulfill({status:reply.status,body:Buffer.from(await reply.arrayBuffer()),headers:Object.fromEntries(reply.headers)});
+   });
+   const btn=name=>page.getByRole('button',{name,exact:true});
+   await page.goto(origin);await btn('AI 결과 후보 검토').click();
+   const panel=page.getByRole('region',{name:'후보 품질 검수'});
+   const target=fixture.items[4],saved=structuredClone(target.detail);
+   await page.getByRole('button',{name:/^\[합성\] 딜쿠샤/}).click();
+   await panel.getByText('사실 수정 필요 4건').waitFor();
+   await panel.getByText('선택적 표현 개선 11건').waitFor();
+   assert.equal(fixture.checks,0);
+   await btn('PC 연결').click();await page.getByText('PC 연결됨',{exact:true}).waitFor();
+   const check=btn('이 후보 AI 다시 점검');
+   fixture.simulation.fail=true;
+   await check.evaluate(el=>{el.click();el.click();});
+   await panel.getByText('재점검 실패 · 기존 결과 유지',{exact:true}).waitFor();
+   await panel.getByText('사실 수정 필요 4건').waitFor();
+   await panel.getByText('선택적 표현 개선 11건').waitFor();
+   await btn('검수 결과 다시 확인').click();assert.equal(fixture.checks,1);
+   fixture.simulation.fail=false;
+   await check.click();await panel.getByText('사실 수정 필요 1건').waitFor();
+   assert.equal(fixture.checks,2);assert.deepEqual(target.detail,saved);
+   await page.getByRole('checkbox',{name:'모든 페이지의 점검 전 후보 전체 선택'}).check();
+   await btn('선택한 5건 AI 점검').waitFor();
+   await btn('점검 가능한 후보 전체 선택').click();await btn('선택한 20건 AI 점검').waitFor();
+   for(const n of ['01','02'])await page.getByRole('checkbox',{name:'[합성] 후보 '+n+' 점검 대상으로 선택',exact:true}).uncheck();
+   const unreviewed=page.getByRole('checkbox',{name:'모든 페이지의 점검 전 후보 전체 선택'});
+   await unreviewed.uncheck();
+   await btn('선택한 13건 AI 점검').waitFor();
+   await unreviewed.check();
+   await page.getByText('모든 페이지 · 처음 점검 5건 · 재점검 13건').waitFor();
+   assert.equal(fixture.checks,2);
+   await btn('선택한 18건 AI 점검').click();
+   await page.getByText(/딜쿠샤.*재점검 완료/).first().waitFor();
+   assert.equal(fixture.checks,20);assert.equal(fixture.prepares,1);
+   assert.deepEqual(target.detail,saved);
+   assert.equal(await page.evaluate(()=>document.documentElement.scrollWidth<=innerWidth),true);
+   console.log('PASS '+width+'px Dilkusha failed recheck retains 4+11, successful recheck 1 issue, 5 first + 13 rechecks');
  }finally{await page.close();}
 }
 
@@ -327,7 +405,7 @@ async function checkManualQuality(browser,width){
 }
 
 if(editorialPreview||batchPreview||process.argv.includes('--preview')||schedulePreview||retryPreview||qualityPreview){
- const manual=(editorialPreview||batchPreview)?batchFixture(editorialPreview?await editorialReceipt():null):qualityPreview?manualQualityFixture():null;
+ const manual=(editorialPreview||batchPreview)?batchFixture(editorialPreview?await editorialReceipt():null,recheckPreview):qualityPreview?manualQualityFixture():null;
  const historical=schedulePreview?historicalFixture(true):null;
  const retry=retryPreview?mixedRetryFixture(assistanceRequest):null;
  const server=createServer(async(req,res)=>{
@@ -414,6 +492,7 @@ if(editorialPreview||batchPreview||process.argv.includes('--preview')||scheduleP
  const {chromium}=require(process.env.PLAYWRIGHT_MODULE||'playwright');
  const browser=await chromium.launch({executablePath:process.env.TEST_BROWSER_PATH,headless:true});
  try{
+ if(process.argv.includes('--editorial-test'))for(const width of [1280,360])await checkRecheck(browser,width);
  if(process.argv.includes('--editorial-test'))for(const width of [1280,360])await checkEditorial(browser,width);
  for(const width of [1280,360])await checkBatch(browser,width);
  for(const width of [1280,360])await checkManualQuality(browser,width);

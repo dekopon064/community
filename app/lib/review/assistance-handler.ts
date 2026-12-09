@@ -64,9 +64,9 @@ export async function assistanceRequest(request:Request,deps:{authorize:()=>Prom
     if(body.kind==='quality_batch'){
       const {run,items}=body;
       if(typeof run!=='string'||!jobUuid.test(run)||!Array.isArray(items)||!items.length||items.length>5000||
-        items.some(i=>!i||typeof i.id!=='string'||!jobUuid.test(i.id)||typeof i.version!=='string'||!/^[a-f0-9]{64}$/.test(i.version))||
+        items.some(i=>!i||typeof i.id!=='string'||!jobUuid.test(i.id)||(i.lastRun!=null&&(typeof i.lastRun!=='string'||!jobUuid.test(i.lastRun)))||typeof i.version!=='string'||!/^[a-f0-9]{64}$/.test(i.version))||
         new Set(items.map(i=>i.id)).size!==items.length)throw new ReviewFailure('invalid_input');
-      const selected=items.map(i=>({id:i.id,version:i.version,title:typeof i.title==='string'?i.title.slice(0,250):''}));
+      const selected=items.map(i=>({id:i.id,version:i.version,...(i.lastRun?{lastRun:i.lastRun}:{}),title:typeof i.title==='string'?i.title.slice(0,250):''}));
       if(await rpc('quality_batch_prepare',{p_run:run,p_items:selected})!==true)throw new ReviewFailure('conflict');
       return json({run});
     }
@@ -86,9 +86,9 @@ export async function assistanceRequest(request:Request,deps:{authorize:()=>Prom
       return json(await rpc('assistance_batch_status',{p_jobs:jobs,p_anchor:anchor,p_sequence:sequence,p_processed:processed,p_remaining:remaining}));
     }
     if(body.kind==='quality_retry'){
-      if(!jobUuid.test(body.id)||!jobUuid.test(body.run)||typeof body.version!=='string'||!/^[a-f0-9]{64}$/.test(body.version))
+      if((body.lastRun!=null&&(typeof body.lastRun!=='string'||!jobUuid.test(body.lastRun)))||!jobUuid.test(body.id)||!jobUuid.test(body.run)||typeof body.version!=='string'||!/^[a-f0-9]{64}$/.test(body.version))
         throw new ReviewFailure('invalid_input');
-      const ok=await rpc('assistance_quality_prepare',{p_id:body.id,p_version:body.version,p_run:body.run});
+      const ok=await rpc('assistance_quality_prepare',{p_id:body.id,p_version:body.version,p_run:body.run,...(body.lastRun?{p_previous:body.lastRun}:{})});
       if(ok!==true)throw new ReviewFailure('conflict');
       return json({run:body.run});
     }

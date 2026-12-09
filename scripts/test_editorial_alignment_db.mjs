@@ -31,7 +31,7 @@ try {
  await db.exec('create function machimoa_review.valid_program_failure_detail'+validator);
  const capture=(await migration('20261117102024_program_ai_terminal_failure.sql')).split('create function machimoa_review.record_program_no_retry')[1].split('revoke all')[0];
  await db.exec('create function machimoa_review.record_program_no_retry'+capture);
- for(const name of ['20261202115533_review_assistance.sql','20261208015328_ai_batch_quality_recovery.sql','20261208040628_schedule_excerpt_quality_reconciliation.sql','20261209000001_manual_candidate_quality.sql','20261209000003_candidate_quality_batch.sql','20261209000004_candidate_editorial_evidence.sql']){
+ for(const name of ['20261202115533_review_assistance.sql','20261208015328_ai_batch_quality_recovery.sql','20261208040628_schedule_excerpt_quality_reconciliation.sql','20261209000001_manual_candidate_quality.sql','20261209000003_candidate_quality_batch.sql','20261209000004_candidate_editorial_evidence.sql','20261209062613_manual_candidate_rechecks.sql']){
    await db.exec(await migration(name));
  }
  const child=spawn('python',['-B','scripts/test_editorial_alignment.py','--sql-fixture'],{stdio:['pipe','pipe','inherit'],env:{...process.env,PYTHONUTF8:'1'}});
@@ -47,6 +47,8 @@ try {
  }
  assert.equal((await exit)[0],0);
  assert.equal(receipt.result.length,2);
+ assert.equal(receipt.prior.length,15);
+ console.log('PASS retained 4+11, latest rules, stale/replay blocked, 5 initial + 13 rechecks, two untouched');
  await mkdir('.next/cache',{recursive:true});
  await writeFile('.next/cache/editorial-test-receipt.json',JSON.stringify(receipt));
  console.log('PASS claim snapshot, worker check once, shared bilingual issue, actual receipt/catalog, refresh and duplicate request zero calls');
