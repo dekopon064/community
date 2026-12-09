@@ -109,9 +109,61 @@ function validSuggestion(f:Finding,value:string){
     &&!(/^(?:수정안|수정 방향|수정 지시|修正案)[:：]|(?:수정|추가|삭제|변경|교체)해\s*주세요[.!]?$|(?:修正|変更)してください。?$/.test(f.after.trim()));
 }
 
-export function qualityPatch(saved:CandidateContent,current:CandidateContent,f:Finding){
+type DraftEdit={at:number;before:string;after:string};
+function editsFor(value:string,f:Finding):DraftEdit[]{
+  const at=value.indexOf(f.before);
+  if(f.operation!=='relocate')return [{at,before:f.before,after:f.after}];
+  // The worker preserves every interior line. Keep it outside the edit and preview.
+  const old=f.before.split('\n'),next=f.after.split('\n');
+  const middle=old.slice(1,-1);
+  if(old.length<2||next.length!==old.length-1)return [];
+  const first=old[0],last=old[old.length-1],end=at+f.before.length-last.length;
+  const fromTop=middle.every((s,i)=>next[i]===s);
+  const fromBottom=middle.every((s,i)=>next[i+1]===s);
+  if(fromTop===fromBottom)return [];
+  return fromTop?[{at,before:first+'\n',after:''},{at:end,before:last,after:next[next.length-1]}]
+    :[{at:end-1,before:'\n'+last,after:''},{at,before:first,after:next[0]}];
+}
+
+function composeDraft(value:string,rows:Finding[]){
+  const edits:DraftEdit[]=[];
+  for(const row of rows){
+    if(!validSuggestion(row,value)||row.operation==='delete_duplicate')return null;
+    const parts=editsFor(value,row);
+    if(!parts.length)return null;
+    edits.push(...parts);
+  }
+  let limit=value.length;
+  for(const edit of edits.sort((a,b)=>b.at-a.at)){
+    if(edit.at+edit.before.length>limit)return null;
+    value=value.slice(0,edit.at)+edit.after+value.slice(edit.at+edit.before.length);
+    limit=edit.at;
+  }
+  return value;
+}
+
+function MovePreview({parts}:{parts:DraftEdit[]}){
+  const [remove,target]=parts;
+  return <div className="border-l-2 pl-3">
+    <p>함께 정리할 행 · {remove.before.trim()}</p>
+    {target.before!==target.after&&<p>현재 문장 · {target.before}</p>}
+    <p>{target.before===target.after?'유지할 문장':'옮긴 뒤 문장'} · {target.after}</p>
+  </div>;
+}
+
+export function qualityPatch(saved:CandidateContent,current:CandidateContent,f:Finding,applied:Finding[]=[]){
   const value=current[f.field];
-  if(saved[f.field]!==value||!validSuggestion(f,value))return null;
+  const original=saved[f.field];
+  if(!validSuggestion(f,original))return null;
+  if(original!==value){
+    // Only replay this review's verified, disjoint edits. Never rebase onto manual typing.
+    const prior=applied.filter(row=>row.field===f.field);
+    if(!f.field.startsWith('content')||!prior.length||composeDraft(original,prior)!==value)return null;
+    const summary=f.field==='contentKo'?current.summaryKo:current.summaryJa;
+    if(summary&&editsFor(original,f).some(e=>summary.includes(e.before.trim())))return null;
+    const combined=composeDraft(original,[...prior,f]);
+    return combined===null?null:{...current,[f.field]:combined};
+  }
   const replace=(text:string)=>{
     if(f.operation!=='delete_duplicate')return text.replace(f.before,()=>f.after);
     const index=text.indexOf(f.before),end=index+f.before.length;
@@ -219,7 +271,7 @@ function groupFindings(result:(Finding|TranslationCheck)[]){
   return [...groups.entries()];
 }
 
-function EditorialFinding({finding:f,id,version,saved,content,change,locked,lastRun}:EditableDraft&{finding:Finding}){
+function EditorialFinding({finding:f,id,version,saved,content,change,locked,lastRun,applied,record}:EditableDraft&{finding:Finding;applied:Finding[];record:(f:Finding)=>void}){
   const [kept,keep]=useState(false),[notice,setNotice]=useState('');
   const live=useRef<EditableDraft|null>(null),pending=useRef(false);
   useLayoutEffect(()=>{live.current={id,version,saved,content,change,locked};return ()=>{live.current=null;};},[id,version,saved,content,change,locked]);
@@ -232,15 +284,16 @@ function EditorialFinding({finding:f,id,version,saved,content,change,locked,last
       await verifyCheck(id,version,lastRun);
       const {item}=await res.json(),current=live.current;
       if(!current)return;
-      const next=qualityPatch(saved,current.content,f);
+      const next=qualityPatch(saved,current.content,f,applied);
       if(current.id!==id||current.version!==version||item?.id!==id||item.status!=='pending'||item.version!==version||current.locked||!next){
         setNotice('후보 버전 또는 편집값이 달라졌습니다. 현재 문장을 확인해 주세요.');return;
       }
-      current.change(next);setNotice('초안에 적용했습니다.');
+      record(f);current.change(next);setNotice('초안에 적용했습니다.');
     }catch{if(live.current)setNotice('최신 후보 버전을 확인할 수 없습니다.');}
     finally{pending.current=false;}
   }
   const applicable=validSuggestion(f,saved[f.field]);
+  const move=applicable&&f.operation==='relocate'?editsFor(saved[f.field],f):[];
   function editFinding(){
     if(f.before&&content[f.field].split(f.before).length===2){
       // The visual editor strips list markers and emphasis from textContent.
@@ -269,11 +322,11 @@ function EditorialFinding({finding:f,id,version,saved,content,change,locked,last
   }
   return <div className="my-3 space-y-1 break-words">
     <p>{f.field.endsWith('Ko')?'한국어':'일본어'} · {f.section} · {f.reason}</p>
-    {f.quote&&<blockquote>근거 · {f.quote}</blockquote>}{f.before&&<p>검수한 문장 · {f.before}</p>}{applicable&&<p className="whitespace-pre-wrap">{f.operation==='delete_duplicate'?'제안 · 바로 옆에 같은 내용이 있는 중복 행 한 줄 삭제':f.operation==='relocate'?'제안 · 두 위치를 함께 수정합니다.\n'+f.after:'제안 · '+f.after}</p>}
+    {f.quote&&<blockquote>근거 · {f.quote}</blockquote>}{move.length?<MovePreview parts={move}/>:<>{f.before&&<p>검수한 문장 · {f.before}</p>}{applicable&&<p className="whitespace-pre-wrap">{f.operation==='delete_duplicate'?'제안 · 바로 옆에 같은 내용이 있는 중복 행 한 줄 삭제':f.operation==='relocate'?'제안 · 두 위치를 함께 수정합니다.\n'+f.after:'제안 · '+f.after}</p>}</>}
     {!applicable&&f.kind!=='evidence'&&<p className="text-sm">자동 적용할 수 있는 수정안이 없습니다. 해당 내용을 직접 편집해 주세요.</p>}
     <div className="flex flex-wrap gap-2">
       <button type="button" className={secondaryButton} disabled={locked} onClick={editFinding}>{f.before?'해당 문장 편집':'해당 구역 편집'}</button>
-      {applicable&&<button type="button" className={secondaryButton} disabled={locked||kept||!qualityPatch(saved,content,f)} onClick={apply}>수정안 초안에 적용</button>}
+      {applicable&&<button type="button" className={secondaryButton} disabled={locked||kept||!qualityPatch(saved,content,f,applied)} onClick={apply}>수정안 초안에 적용</button>}
       {f.kind!=='evidence'&&<button type="button" className={secondaryButton} disabled={locked} aria-pressed={kept} onClick={()=>keep(!kept)}>{kept?'현재 문구 유지 선택됨':'현재 문구 유지'}</button>}
     </div>{notice&&<p role="status">{notice}</p>}
   </div>;
@@ -282,6 +335,13 @@ function EditorialFinding({finding:f,id,version,saved,content,change,locked,last
 export function CandidateQuality({id,version,saved,content,change,locked,retry}:{retry?:(run:string)=>void;id:string;version:string;saved:CandidateContent;content:CandidateContent;change:(c:CandidateContent)=>void;locked:boolean}){
   const {response,loaded,error,reload}=useAdvice<Finding|TranslationCheck>('quality',id,version);
   const groups=groupFindings(response?.result??[]);
+  const stamp=JSON.stringify([id,version,response?.lastRun]);
+  const [history,setHistory]=useState<{stamp:string;rows:Finding[]}>({stamp:'',rows:[]});
+  const applied=history.stamp===stamp?history.rows:[];
+  function record(f:Finding){
+    const rows=applied.filter(row=>row.field!==f.field||content[f.field]!==saved[f.field]);
+    setHistory({stamp,rows:[...rows,f]});
+  }
   const retrying=useRef(false);
   const [retryNotice,notify]=useState('');
   const canRequest=loaded&&!error&&!response?.pending&&(response?.retryAllowed||response?.startAllowed);
@@ -324,7 +384,7 @@ export function CandidateQuality({id,version,saved,content,change,locked,retry}:
         const body=items.map(([key,group])=><article key={(response.lastRun??'')+key} className="my-3 border-t pt-2">
           {group.label&&<h5 className="font-semibold">{group.label}</h5>}
           {group.rows.map((f,i)=>f.kind==='translation'?<ul key={i}><li>한·일 번역 대조 결과</li><TranslationFinding finding={f} {...{id,version,saved,content,change}} locked={locked||!!response.pending} lastRun={response.lastRun}/></ul>:
-            <EditorialFinding key={i} finding={f} {...{id,version,saved,content,change}} locked={locked||!!response.pending} lastRun={response.lastRun}/>)}
+            <EditorialFinding key={i} finding={f} applied={applied} record={record} {...{id,version,saved,content,change}} locked={locked||!!response.pending} lastRun={response.lastRun}/>)}
         </article>);
         return kind==='style'?<details key={kind}><summary>{title}</summary>{body}</details>:
           <section key={kind} aria-label={title}><h4 className="font-semibold">{title}</h4>{body}</section>;

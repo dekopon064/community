@@ -256,7 +256,7 @@ async function editorialReceipt(){
 
 function safetyFixture(receipt){
  const fixture=batchFixture(receipt);
- for(const [i,caseName,title] of [[0,'capacity','인사도시유적전시관'],[1,'empty','자개 원데이클래스 · 빈 수정안'],[2,'move','자개 원데이클래스 · 안내 이동']]){
+ for(const [i,caseName,title] of [[0,'capacity','인사도시유적전시관'],[1,'empty','자개 원데이클래스 · 빈 수정안'],[2,'move','자개 원데이클래스 · 안내 이동'],[3,'scope','자개 원데이클래스 · 조건 범위']]){
    const item=fixture.items[i],data=receipt.safety[caseName];
    item.detail.content={...data.content,titleKo:'[합성] '+title};
    item.detail.source.body=data.source;
@@ -268,11 +268,13 @@ function safetyFixture(receipt){
 
 async function checkSafety(browser,width){
  const fixture=safetyFixture(await editorialReceipt());
+ let writes=0;
  const page=await browser.newPage({viewport:{width,height:820}});
  page.setDefaultTimeout(6000);
  try{
    await page.route('**/*',async route=>{
      const req=route.request(),url=new URL(req.url());
+     if(req.method()!=='GET'&&url.pathname.startsWith('/api/'))writes++;
      if(url.origin!==origin)return route.abort();
      const reply=await fixture.reply(url,req.method(),req.postData())??await respond(req.url(),req.method(),req.postData());
      return route.fulfill({status:reply.status,body:Buffer.from(await reply.arrayBuffer()),headers:Object.fromEntries(reply.headers)});
@@ -316,6 +318,40 @@ async function checkSafety(browser,width){
    assert.equal(await page.evaluate(()=>document.documentElement.scrollWidth<=innerWidth),true);
    assert.equal(fixture.checks,0);
    console.log('PASS '+width+'px empty blocked, direct edit, style sorting, atomic Korean draft only');
+   await page.reload();
+   await page.getByRole('button',{name:'AI 결과 후보 검토',exact:true}).click();
+   await titles.filter({hasText:'조건 범위'}).click();
+   const issues=page.getByRole('region',{name:'사실 수정 필요 4건',exact:true});
+   const buttons=issues.getByRole('button',{name:'수정안 초안에 적용'});
+   await buttons.first().waitFor();
+   assert.equal(await buttons.count(),8);
+   assert.equal(await issues.getByText(/함께 정리할 행/).count(),6);
+   const intact=await ko.evaluate(text);
+   const press=async i=>{
+     await buttons.nth(i).click();
+     await page.waitForFunction(index=>Array.from(document.querySelectorAll('button')).filter(b=>b.textContent==='수정안 초안에 적용')[index]?.disabled,i,{timeout:3000});
+   };
+   await issues.getByText(/일본어.*촬영 제외/).first().scrollIntoViewIfNeeded();
+   await page.screenshot({path:path.join(root,'.next/cache/scope-'+width+'.png')});
+   // Each article has Korean then Japanese. Apply in opposite order per language.
+   await page.locator('#titleJa').fill('手入力を保持');
+   await press(7);
+   await press(1);
+   assert.equal(await ko.evaluate(text),intact);
+   assert.match(await ja.evaluate(text),/撮影の対象から除外します/);
+   assert.match(await ja.evaluate(text),/合成体験館/);
+   for(const i of [0,6,2,3,4,5])await press(i);
+   const left=await ko.evaluate(text),right=await ja.evaluate(text);
+   assert.match(left,/이용자 이름으로/);assert.match(left,/합성 체험관/);
+   assert.equal(left.match(/잔여 재료/g)?.length,1);
+   assert.equal(right.match(/余った材料/g)?.length,1);
+   assert.match(right,/利用者名で/);
+   assert.doesNotMatch(left,/남은 자개|참가 조건/);
+   assert.doesNotMatch(right,/余った貝片|参加条件/);
+   assert.equal(await page.evaluate(()=>document.documentElement.scrollWidth<=innerWidth),true);
+   assert.equal(await page.locator('#titleJa').inputValue(),'手入力を保持');
+   assert.equal(fixture.checks,0);assert.equal(writes,0);
+   console.log('PASS '+width+'px 4 issues, 8 independent drafts, both orders, no save or AI');
  }finally{await page.close();}
 }
 

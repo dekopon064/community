@@ -19,7 +19,8 @@ reason은 운영자가 읽을 한국어 설명, 각 언어를 독립 판정한�
 개인·단체 등 대상별 정원이 맞고 표현상 별도 회차처럼 읽힐 가능성만 있으면 wording 또는 지적 없음. 별도 회차 예약 의무를 명시하거나 적용 단위·인원·권장과 필수를 바꾸면 fact. 원문으로 판정할 수 없으면 source_check.
 after는 그대로 적용할 완성 문구다. 수정 지시나 빈 replace 금지. 불확실하면 manual과 빈 after를 사용한다.
 같은 구역에 완전히 중복된 독립 행만 delete_duplicate와 빈 after로 삭제한다. 다른 역할의 조건은 삭제하지 않는다.
-잘못 분리된 조건을 옮길 때 같은 언어·필드·issueKey·인용으로 move_from(기존 조건 행 전체, 빈 after), move_to(정확한 목적 문장과 원문 의미를 보존한 완성문)를 함께 낸다. 목적 문장은 유지하고 옮길 내용을 명시해 덧붙인다.
+잘못 분리된 조건을 옮길 때 같은 언어·필드·issueKey·인용으로 move_from(기존 조건 행 전체, 빈 after), move_to(정확한 목적 문장과 원문 의미를 보존한 완성문)를 함께 낸다. 각 이동은 두 행을 같은 응답에 완성한다. 일본어도 문맥에 맞춰 대상과 조건을 명시한 완전한 목적 문장을 준다. 촬영 거부 시 사전 요청과 촬영 대상 제외를 연결하고 참여 거부로 바꾸지 않는다. 이미 더 상세한 동일 입금 안내가 신청 방법에 있으면 move_to의 after에 그 문장을 그대로 준다.
+주체·대상 범위·예외·행위·필수 여부·단위·시점을 각각 대조한다. 잔여 재료 전체를 특정 재료로 좁히거나 확정 취소를 취소 가능으로 바꾸면 fact다. 다른 구역에 정확한 문장이 있어도 상충하는 문장은 고친다. 양쪽에서 같은 조건이 달라졌다면 같은 issueKey와 인용, summary_change를 쓴다. 범위가 좁아진 문장은 replace로 정확한 기존 문장을 제시한다. 권장과 필수, 보호자와 대상, 인당과 회당을 보존한다.
 인원·기한·예외를 임의 변경하지 않는다. 문제 없는 후보는 빈 rows만 반환한다.
 점검 대상은 시스템 보충까지 끝난 완성본이다. 별도로 다시 표시될 행을 가정하지 않는다. 중복 지적은 같은 언어의 서로 다른 두 위치에서 대상·역할·단위·조건까지 같은 완전한 정보가 반복될 때만 wording으로 한다. 유일한 확정값을 제거하거나 의무를 권고로 완화하지 않는다.
 방문·신청을 바꾸는 기한, 필수 준비물, 취소·중단 조건 등만 중요 누락으로 본다. 목적지 접근에 필수인 경우 외에는 상세 교통 경로, 전시물 조작법, 홍보 문구, 개별 부가 프로그램, 일반 사이트 안내를 복원하지 않는다. 근거가 상충하면 source_check로 남긴다.
@@ -278,6 +279,21 @@ def _unsafe_edit(before, after):
         return True
     if before in after:
         return False
+    # A required companion and a recommended age may coexist. Preserve
+    # their subjects and modality even if both keywords survive a rewrite.
+    if re.search(r'보호자|保護者',before):
+        def companion(text):
+            clauses=re.split(r'[.。;；\n]',text)
+            return [(re.findall(r'어린이|노약자|고령자|미성년자|아동|子供|子ども|高齢者|未成年',c),
+                     re.findall(r'필수|의무|必須|必要|권장|推奨|任意',c)) for c in clauses if re.search('보호자|保護者',c)]
+        if companion(before)!=companion(after):
+            return True
+    for scope in (r'회당|각\s*회|各回',r'1인당|인당|一人あたり|1人あたり',r'권장|推奨|おすすめ',
+                  r'당일|当日',r'예외|제외|除く|以外',r'거주|在住',r'잔여\s*재료|남은\s*재료|余った材料|残った材料'):
+        if re.search(scope,before) and not re.search(scope,after):
+            return True
+    if re.search(r'취소됩니다|취소합니다|キャンセルされます',before) and re.search(r'수 있|경우가|場合|可能性',after):
+        return True
     if any(re.search(role,before) and not re.search(role,after) for role in _OBLIGATIONS):
         return True
     if re.search(r'https?://',before) and re.search(r'신청|예약|申込|予約',before) and not re.search(r'신청|예약|申込|予約',after):
@@ -318,10 +334,136 @@ def _duplicate_line(body, before):
     return any(0 <= i < len(lines) and key(lines[i])==key(before) for i in (index-1,index+1))
 
 
-def _manual(row):
+def _compact(text):
+    return re.sub(r'[\s*]', '', text)
+
+
+def _photo_transfer(fragment, anchor, new, quote):
+    """Only accept a complete opt-out instruction and its matching outcome."""
+    if not re.fullmatch(r'(?:사진|영상|동영상)?촬영을?원하지않(?:는경우|으시면|으면)(?:사전에|미리)(?:말씀해|알려)주시면(?:촬영대상에서)?제외해드립니다[.]?', _compact(quote)):
+        return False
+    if fragment in ('除外します。','外します。','対象から外します。'):
+        request = r'(?:写真|動画)?撮影を希望(?:しない場合は|されない方は|しない方は)、?事前にお申し出ください。'
+        outcome = r'(?:写真|動画)?撮影の?対象から(?:除外します|外します)。'
+        if not re.fullmatch(request, anchor):
+            return False
+        def media(s):
+            return set(re.findall('動画|写真',s))
+        return (media(anchor)<=media(new) and media(new)<=({'写真'} if '사진' in quote else {'動画'} if '영상' in quote else set()) and
+                bool(re.fullmatch(request+outcome,new) or
+                     re.fullmatch(r'事前にお申し出いただければ、(?:写真|動画)?撮影の?対象から(?:除外します|外します)。',new)))
+    return (fragment=='제외해드립니다.' and
+            bool(re.fullmatch(r'(?:사진)?촬영을?원하지않(?:으면|는경우)(?:미리|사전에)말씀해주세요[.]',_compact(anchor))) and
+            bool(re.fullmatch(re.escape(_compact(anchor))+r'(?:사진)?촬영대상에서제외해드립니다[.]',_compact(new))) and
+            ('사진' not in new or '사진' in quote))
+
+
+def _payment_covered(fragment, anchor, quote):
+    # A stronger, already present payment instruction must be left byte-identical.
+    original = re.fullmatch(r'신청당일(이용자이름으로|신청자명의로)?(체험비|참가비|수강료)[을를]?입금해주세요[.]?',_compact(quote))
+    if not original:
+        return False
+    owner,fee=original.groups()
+    if '振' in fragment:
+        fee={'체험비':'体験料','참가비':'参加費','수강료':'受講料'}[fee]
+        owner={'이용자이름으로':'利用者名で','신청자명의로':'申込者名義で',None:''}[owner]
+        pattern=r'申(?:し)?込(?:み)?当日に{}'+fee+r'を振り込んでください。'
+    else:
+        pattern=r'신청당일{}'+fee+r'[을를]입금해주세요[.]?'
+    return bool(re.fullmatch(pattern.format(''),_compact(fragment)) and
+                re.fullmatch(pattern.format(owner or ''),_compact(anchor)))
+
+
+def _material_rule(text):
+    """Recognise a complete restriction, including the exemption and both actions."""
+    s=_compact(text)
+    ko=re.fullmatch(r'([가-힣A-Za-z0-9]{1,12})에(?:부착된|붙인)([\w々]{1,10}?)외(?:에|의)(?:잔여|남은)재료의?개인소장및외부반출은불가합니다[.]?',s)
+    if ko:
+        return ko.groups()
+    ja=re.fullmatch(r'([\w々]{1,14}?)に貼り付けた([\w々]{1,10}?)以外の(?:余った|残った)材料[をは]、?個人で保管したり、?外部へ持ち出したりすることはできません。',s)
+    return ja.groups() if ja else None
+
+
+def _material_scope(row, body, shared):
+    before,after,quote=row['before'],row['after'],row['quote']
+    if row['kind']=='evidence' or row['operation'] in ('move_from','move_to'):
+        return
+    # Require independent, identical broad wording in the same language for
+    # Japanese. Never infer a translation of the material or exception.
+    if _material_rule(before):
+        if after and after!=before and row['operation']!='move_from':
+            _manual(row,'기존 반출 제한의 대상과 예외를 보존해야 합니다.')
+        return
+    if not _material_rule(quote):
+        if _material_rule(after):
+            row.update(kind='evidence',comparison='source_check')
+            _manual(row,'소장·반출 제한의 적용 범위와 예외를 뒷받침하는 인용이 필요합니다.')
+        return
+    narrow=(re.fullmatch(r'([가-힣A-Za-z0-9]{1,12})에붙이고남은([\w々]{1,10}?)[은는]개인소장하거나외부로가져갈수없습니다[.]?',_compact(before))
+            or re.fullmatch(r'([\w々]{1,14}?)に貼り付けた後に余った([\w々]{1,10}?)は、?個人で保管したり、?外部へ持ち出したりすることはできません。',_compact(before)))
+    if not narrow or narrow[2] in ('재료','材料','잔여재료','資材'):
+        return
+    ko=row['field']=='contentKo'
+    if not ko and row['field']!='contentJa':
+        return
+    matches=[line for line in body.splitlines() if _material_rule(line)==narrow.groups()]
+    if (ko and narrow.groups()!=_material_rule(quote)) or (not ko and (not matches or not shared and row['comparison']!='translation_change')):
+        row.update(kind='evidence',comparison='source_check')
+        _manual(row,'재료의 범위와 예외가 원문과 대응하는지 확인해 주세요.')
+        return
+    row.update(kind='fact',comparison='summary_change' if ko or shared else 'translation_change',
+               reason='소장·반출 제한이 잔여 재료 전체에서 특정 재료로 좁아졌습니다. 부착된 재료의 예외도 유지하세요.')
+    if (row['operation']!='replace' or _material_rule(after)!=narrow.groups()
+            or (ko and _compact(after)!=_compact(quote)) or (not ko and after not in matches)):
+        _manual(row,'적용 범위와 예외를 함께 보존하는 수정문을 확인할 수 없습니다.')
+    elif matches:
+        # Move only a standalone, redundant condition from the audience section.
+        if (matches!=[after] or body.count(after)!=1 or before not in body.splitlines()
+                or not _under(body,after,('대상','対象'))
+                or not _under(body,before,('주요 내용','主な内容','주의사항','注意事項','이용 안내','利用案内'))
+                or not _relocate(row,body,after,before,after)):
+            _manual(row,'동일한 제한을 남길 위치를 하나로 특정할 수 없습니다.')
+
+    return True
+
+
+def _under(body, anchor, headings):
+    sections=re.findall(r'(?m)^\[([^\]\n]+)\]',body[:body.index(anchor)])
+    return bool(sections and sections[-1] in headings)
+
+
+def _relocate(row,body,old,anchor,new):
+    start,end=body.index(old),body.index(anchor)
+    lo,hi=min(start,end),max(start+len(old),end+len(anchor))
+    window=body[lo:hi]
+    if (len(window)>1200 or not (start+len(old)<=end or end+len(anchor)<=start)
+            or not _verified_location(body,window)):
+        return False
+    replacement=(window[len(old):].removeprefix('\n')[:-len(anchor)]+new if start<end
+                 else new+window[len(anchor):-len(old)].removesuffix('\n'))
+    if not replacement.strip() or len(replacement)>1200:
+        return False
+    row.update(operation='relocate',before=window,after=replacement)
+    return True
+
+
+def _manual(row, why=''):
+    if 'operation' in row and why and why not in row['reason']:
+        row['reason']=row['reason'][:1100]+' '+why
     row['after']=''
     if 'operation' in row:
         row['operation']='manual'
+
+
+def _literal_transfer(fragment,anchor,new,quote):
+    # Retain ordinary verbatim transfers. Do not accept a made-up connecting
+    # clause or bypass the typed checks for a short, context-dependent fragment.
+    if re.search(r'제외|촬영|입금|반출|除外|撮影|振込|振り込|持ち出|外します',fragment+anchor+quote):
+        return False
+    return (new.startswith(anchor) and len(_compact(fragment))>=4
+            and _compact(new[len(anchor):])==_compact(fragment)
+            and _compact(fragment) in _compact(quote)
+            and not _unsafe_edit(fragment,new[len(anchor):]))
 
 
 def _finish_moves(rows,content):
@@ -339,26 +481,17 @@ def _finish_moves(rows,content):
             body=content[field]
             old,anchor,new=src['before'],dst['before'],dst['after']
             fragment=re.fullmatch(r'- (?:참가 조건|参加条件)[:：]\s*(.+)',old.replace('**',''))
-            start,end=body.index(old),body.index(anchor)
-            lo,hi=min(start,end),max(start+len(old),end+len(anchor))
-            window=body[lo:hi]
-            compact=lambda s: re.sub(r'\s','',s)
             if (fragment and old in body.splitlines() and not src['after'] and src['kind']==dst['kind']=='fact'
-                    and src['comparison']==dst['comparison'] and len(window)<=1200
-                    and (start+len(old)<=end or end+len(anchor)<=start)
-                    and new.startswith(anchor) and len(compact(fragment[1]))>=4
-                    and compact(new[len(anchor):]).endswith(compact(fragment[1]))
-                    and (field.endswith('Ja') or compact(fragment[1]) in compact(quote))
-                    and not _unsafe_edit(fragment[1],new[len(anchor):])):
-                # Keep intervening headings, other conditions and paragraph boundaries.
-                replacement=(window[len(old):].removeprefix('\n')[:-len(anchor)]+new if start<end
-                             else new+window[len(anchor):-len(old)].removesuffix('\n'))
-                if len(replacement)<=1200 and _verified_location(body,window):
-                    dst.update(operation='relocate',before=window,after=replacement)
-                    rows.remove(src)
-                    continue
+                    and src['comparison']==dst['comparison'] and anchor in body.splitlines()
+                    and (_photo_transfer(fragment[1],anchor,new,quote)
+                         or _literal_transfer(fragment[1],anchor,new,quote)
+                         or (new==anchor and _payment_covered(fragment[1],anchor,quote)
+                             and _under(body,anchor,('신청 방법','申込方法','申請方法','申し込み方法'))))
+                    and _relocate(dst,body,old,anchor,new)):
+                rows.remove(src)
+                continue
         for row in group:
-            _manual(row)
+            _manual(row,'이동할 두 위치와 적용 조건을 함께 확인할 수 없습니다.')
 
 
 def quality_rows(model, source, facts, content, previous, *, editorial_rules=None):
@@ -456,10 +589,10 @@ def quality_rows(model, source, facts, content, previous, *, editorial_rules=Non
             row.update(kind='style',comparison='wording',reason='대상별 정원은 일치합니다. 필요하면 구분을 더 명확하게 표시하세요.')
         if _capacity_pairs(before) and row['after'] and _capacity_pairs(row['after'])!=_capacity_pairs(before):
             _manual(row)
-        if (not row['after'].strip() or before.strip()==row['after'].strip()
+        if (not row['after'].strip() or (operation!='move_to' and before.strip()==row['after'].strip())
                 or re.search(r'^(?:수정안|수정 방향|수정 지시|修正案)[:：]|(?:수정|추가|삭제|변경|교체)해\s*주세요[.!]?$|(?:修正|変更)してください。?$',row['after'].strip())):
             if operation!='move_from' or row['after']:
-                _manual(row)
+                _manual(row,'완성된 변경 문구가 없습니다.' if operation!='manual' else '')
         if row.get('operation')=='manual':
             operation='manual'
         if row.get('basis')=='weekday_assignment' and row['kind']!='style':
@@ -494,10 +627,16 @@ def quality_rows(model, source, facts, content, previous, *, editorial_rules=Non
         if _unsafe_edit(before,row['after']):
             row['after']=''
             row['reason']='기존 조건이나 수치가 달라질 수 있어 해당 문장을 직접 확인해 주세요.'
-        if row['after'] and (re.findall(r'https?://[^\s)]+',before)!=re.findall(r'https?://[^\s)]+',row['after']) or before==row['after']):
+        if row['after'] and (re.findall(r'https?://[^\s)]+',before)!=re.findall(r'https?://[^\s)]+',row['after']) or (operation!='move_to' and before==row['after'])):
             row['after']=''
         if not row['after'] and row.get('operation')!='move_from':
             _manual(row)
+    changed=set()
+    for row in sorted(verified,key=lambda r:r['field']!='contentKo'):
+        if row.get('basis')=='source' and row.get('issueKey'):
+            key=(row['issueKey'],row['quote'])
+            if _material_scope(row,content[row['field']],key in changed) and row['field']=='contentKo':
+                changed.add(key)
     _finish_moves(verified,content)
     return sorted(verified,key=lambda row:('fact','evidence','style').index(row['kind']))
 

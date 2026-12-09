@@ -245,6 +245,8 @@ class EditorialTests(unittest.TestCase):
             self.assertEqual(json.loads(request['input'][0]['content'])['fullContext'],content)
 
 def safety_packet(case):
+    if case=='scope':
+        return scope_packet()
     packet=group_packet()
     fixes=[]
     if case=='capacity':
@@ -271,6 +273,38 @@ def safety_packet(case):
                                   reason='촬영 제외 안내가 참가 조건으로 잘못 분리됐습니다.'))
     packet.update(source=source,fixes=fixes)
     packet['content'].update(contentKo='[주요 내용]\n'+ko, contentJa='[主な内容]\n'+ja)
+    return packet
+
+
+def scope_packet():
+    packet=safety_packet('move')
+    rows=packet['fixes']
+    rows[3]['after']='撮影を希望されない方は、事前にお申し出ください。撮影の対象から除外します。'
+    payment='신청 당일 이용자 이름으로 체험비를 입금해 주세요.'
+    rule='체험판에 부착된 자개 외에 잔여 재료의 개인 소장 및 외부 반출은 불가합니다.'
+    venue='관람 장소: 합성 체험관'
+    packet['source']+='\n'+'\n'.join([payment,rule,venue])
+    for row in rows:
+        row.update(issueKey='photo',comparison='summary_change')
+    for field,place,visit,old,anchor,narrow,broad in [
+        ('contentKo','진행 방식: 오프라인',venue,'- **참가 조건:** 신청 당일 체험비를 입금해주세요.',
+         '**신청 당일** 이용자 이름으로 체험비를 입금해 주세요.',
+         '체험판에 붙이고 남은 자개는 개인 소장하거나 외부로 가져갈 수 없습니다.',rule),
+        ('contentJa','実施方法：対面','会場：合成体験館','- **参加条件**：申込当日に体験料を振り込んでください。',
+         '申込当日に利用者名で体験料を振り込んでください。',
+         '体験用の板に貼り付けた後に余った貝片は、個人で保管したり、外部へ持ち出したりすることはできません。',
+         '体験用の板に貼り付けた貝片以外の余った材料を、個人で保管したり、外部へ持ち出したりすることはできません。')]:
+        heading='[신청 방법]' if field.endswith('Ko') else '[申請方法]'
+        body=packet['content'][field].splitlines()
+        body[2:2]=[place,narrow]
+        packet['content'][field]='\n'.join([*body,broad,old,heading,anchor])
+        rows.extend([dict(result_row(field,old,'',payment,key='payment',comparison='summary_change',operation='move_from'),reason='입금 안내가 참가 자격으로 표시됐습니다.'),
+                     dict(result_row(field,anchor,anchor,payment,key='payment',comparison='summary_change',operation='move_to'),reason='더 구체적인 입금 안내를 유지합니다.'),
+                     dict(result_row(field,narrow,broad,rule,key='materials',comparison='wording',kind='style',operation='replace'),reason='표현 통일'),
+                     dict(result_row(field,place,visit,venue,key='venue'),reason='실제 방문 장소가 빠졌습니다.')])
+    for r in rows:
+        if r['issueKey']!='payment':
+            r['section']='주요 내용' if r['field']=='contentKo' else '主な内容'
     return packet
 
 
@@ -315,6 +349,76 @@ class AdviceSafetyTests(unittest.TestCase):
             self.assertEqual(self.run_packet(dict(packet,fixes=[dict(ko,before=before)],content={'contentKo':before}))[0]['kind'],'fact')
         another=json.loads(json.dumps(packet,ensure_ascii=False).replace('15','12').replace('30','26'))
         self.assertEqual([r['kind'] for r in self.run_packet(another)],['style','style'])
+
+    def test_validated_pair_and_scope(self):
+        for p in (scope_packet(), json.loads(json.dumps(scope_packet(),ensure_ascii=False)
+                    .replace('체험판','공예판').replace('자개','조각').replace('貝片','木片')
+                    .replace('체험비','참가비').replace('体験料','参加費'))):
+            rows=self.run_packet(p)
+            self.assertEqual(len(rows),8)
+            self.assertEqual(len({(r['issueKey'],r['comparison']) for r in rows}),4)
+            self.assertEqual(sum(r['operation']=='relocate' for r in rows),6)
+            self.assertTrue(all(r['kind']=='fact' and r['after'] for r in rows))
+            for r in rows:
+                if r['issueKey']=='materials':
+                    self.assertEqual(r['comparison'],'summary_change')
+                    self.assertIn('좁아졌습니다',r['reason'])
+                    self.assertNotIn('余った貝片は',r['after'])
+                if r['issueKey']=='payment':
+                    self.assertRegex(r['after'], '이용자 이름으로|利用者名で')
+                    self.assertNotRegex(r['after'], '참가 조건|参加条件')
+
+    def test_no_unverified_destination(self):
+        for replacement in ('参加対象から除外します。','撮影禁止です。','事前の連絡は不要です。','撮影対象から外します。入場できません。',''):
+            p=scope_packet()
+            p['fixes'][3]['after']=p['fixes'][3]['after'].replace('撮影の対象から除外します。',replacement)
+            rows=[r for r in self.run_packet(p) if r.get('issueKey')=='photo' and r['field']=='contentJa']
+            self.assertTrue(rows and all(not r['after'] for r in rows))
+        p=scope_packet()
+        p['fixes'][3]['after']='事前にお申し出いただければ、写真撮影の対象から外します。'
+        self.assertEqual(self.run_packet(p)[1]['operation'],'relocate')
+        for key,value in [('issueKey','another'),('after',''),('quote','다른 근거')]:
+            p=scope_packet()
+            p['fixes'][3][key]=value
+            self.assertFalse(any(r['field']=='contentJa' and r.get('issueKey') in ('photo','another') and r['after'] for r in self.run_packet(p)))
+
+    def test_payment_or_material_mismatch(self):
+        for old,new in [('申込当日に利用者名で','申込翌日に利用者名で'),('申込当日に利用者名で','申込当日に'),('[申請方法]','[注意事項]')]:
+            p=json.loads(json.dumps(scope_packet(),ensure_ascii=False).replace(old,new))
+            rows=[r for r in self.run_packet(p) if r.get('issueKey')=='payment' and r['field']=='contentJa']
+            self.assertTrue(rows and all(r['operation']=='manual' for r in rows))
+        for part in ('以外','個人で保管したり、','できません'):
+            p=scope_packet()
+            fix=next(r for r in p['fixes'] if r['issueKey']=='materials' and r['field']=='contentJa')
+            fix['after']=fix['after'].replace(part,'')
+            row=next(r for r in self.run_packet(p) if r.get('issueKey')=='materials' and r['field']=='contentJa')
+            self.assertEqual((row['kind'],row['operation']),('fact','manual'))
+
+    def test_museum_obligations_and_scope(self):
+        for before,after in [
+                ('어린이 및 노약자 보호자 동반 필수. 초등 3~6학년 이상 권장.', '어린이 보호자 동반 필수. 초등 3~6학년 이상 권장.'),
+                ('어린이 및 노약자 보호자 동반 필수. 초등 3~6학년 이상 권장.', '어린이 및 노약자 보호자 동반 권장. 초등 3~6학년 이상 필수.'),
+                ('子供と高齢者は保護者同伴必須。3年生以上推奨。','子供と高齢者は保護者同伴推奨。3年生以上必須。'),
+                ('신청 당일 입금하지 않으면 취소됩니다.', '신청 당일 입금하지 않으면 취소될 수 있습니다.'),
+                ('회당 15명', '총 15명'),('거주자 무료','방문자 무료'),('잔여 재료는 반출 금지','남은 나무만 반출 금지')]:
+            row=result_row('contentKo',before,after,before,comparison='wording',kind='style',operation='replace')
+            checked=self.run_packet(dict(content={'contentKo':before},fixes=[row],source=before))
+            self.assertEqual(checked[0]['operation'],'manual',before)
+
+    def test_missing_or_ambiguous_material_evidence(self):
+        for action in ('missing','wrong_target','duplicate','no_quote'):
+            p=scope_packet()
+            row=next(r for r in p['fixes'] if r['issueKey']=='materials' and r['field']=='contentJa')
+            broad=row['after']
+            if action=='no_quote':
+                row['quote']=''
+            else:
+                p['content']['contentJa']=p['content']['contentJa'].replace(broad,{
+                    'missing':'','wrong_target':broad.replace('貝片','木片'),'duplicate':broad+'\\n'+broad}[action])
+            result=self.run_packet(p)
+            self.assertFalse(any(r['field']=='contentJa' and '余った貝片は' in r['before'] and r['after']
+                                 for r in result if r.get('issueKey')=='materials'))
+            self.assertTrue(any(r.get('issueKey')=='venue' and r['after'] for r in result))
 
     def test_explicit_delete(self):
         line='- **문의:** 안내 데스크'
@@ -378,7 +482,7 @@ def worker_fixture(sql,case=None):
     if case:
         entry=next(r for r in sql('select public.quality_batch_catalog()',[]) if r['id']==candidate)
         assert entry['fact']==(case!='capacity') and models==['candidate_quality'],result
-        assert [r.get('operation') for r in result]=={'empty':['manual']*4,'move':['relocate']*2,'capacity':['replace']*2}[case],result
+        assert [r.get('operation') for r in result]=={'empty':['manual']*4,'move':['relocate']*2,'capacity':['replace']*2,'scope':['relocate']*4+['insert_after']+['relocate']*2+['insert_after']}[case],result
         assert sql('select candidate from public.fixture where id=$1',[candidate])==detail
         return dict(source=packet['source'],content=packet['content'],result=result,fact=entry['fact'])
     assert len(result)==2 and len({r['issueKey'] for r in result})==1,result
@@ -558,5 +662,5 @@ if __name__=='__main__' and '--sql-fixture' in sys.argv:
             raise RuntimeError(reply['error'])
         return reply.get('value')
     receipt=worker_fixture(query)
-    receipt['safety']={case:worker_fixture(query,case) for case in ('empty','move','capacity')}
+    receipt['safety']={case:worker_fixture(query,case) for case in ('empty','move','capacity','scope')}
     print(json.dumps({'receipt':receipt}),flush=True)
