@@ -19,6 +19,7 @@ field는 해당 언어와 필드, section은 구역명, before는 현재 필드�
 reason은 운영자가 읽을 한국어 설명, 각 언어를 독립 판정한다. fact는 인용 근거와 완성본의 구체적 차이 및 방문·신청에 미치는 영향을 reason에 적는다.
 개인·단체 등 대상별 정원이 맞고 표현상 별도 회차처럼 읽힐 가능성만 있으면 wording 또는 지적 없음. 별도 회차 예약 의무를 명시하거나 적용 단위·인원·권장과 필수를 바꾸면 fact. 원문으로 판정할 수 없으면 source_check.
 after는 그대로 적용할 완성 문구다. 수정 지시나 빈 replace 금지. 불확실하면 manual과 빈 after를 사용한다.
+동일 절차의 연속 문장에 나뉜 기한·명의 등은 함께 대조한다. 다른 활동·요금·대상·예외를 합치지 않는다. 정확한 조건이 다른 구역에 온전히 남고 자격이나 의무에 오해가 없으면 단순 위치 정리는 style/wording이다. 참가 제외처럼 읽히는 단편이나 제한 범위 변경은 fact로 유지한다. 같은 행을 이미 정리하는 수정안이 있으면 이동을 중복 요청하지 않는다.
 같은 구역에 완전히 중복된 독립 행만 delete_duplicate와 빈 after로 삭제한다. 다른 역할의 조건은 삭제하지 않는다.
 잘못 분리된 조건은 move_from(기존 행 전체)과 move_target(이미 있는 목적 문장)으로 지정한다. 두 행 모두 after는 비운다. 같은 필드·issueKey·인용으로 두 위치와 실제 조건을 알려 주면 시스템이 검증 후 조립한다. before에는 해당 필드의 lineRefs에 있는 @L번호도 가능하다. lineRefs는 각 줄 앞부분만 표시하므로 fullContext의 전체 문장을 대조한다. 목적지는 앞 안내가 아닌 실제로 잘못된 문장이다. 촬영 제외는 촬영 거부 안내에 연결하고, 신청 당일 입금은 더 상세한 기존 입금 방법을 유지한다. 대상의 제한을 주요 내용에서 좁혔다면 기존 정확한 제한과 잘못된 문장만 한 쌍으로 보낸다. 중복된 표현 지적을 따로 만들지 않는다.
 제목·요약·본문 전체에서 활동이 전달되면 다른 구역에 다시 적을 필요가 없다. 관람 대상을 명시한 요약과 현장 해설 설명이 함께 있으면 같은 활동을 다시 요구하지 않는다. 실제 현장·온라인 전환이나 방문 불가 조건은 별도로 검사한다.
@@ -395,9 +396,13 @@ def _material_scope(row, body, shared):
     return True
 
 
-def _under(body, anchor, headings):
+def _heading(body,anchor):
     sections=re.findall(r'(?m)^\[([^\]\n]+)\]',body[:body.index(anchor)])
-    return bool(sections and sections[-1] in headings)
+    return sections[-1] if sections else ''
+
+
+def _under(body,anchor,headings):
+    return _heading(body,anchor) in headings
 
 
 def _relocate(row,body,old,anchor,new):
@@ -434,15 +439,55 @@ def _literal_transfer(fragment,anchor,new,quote):
             and not _unsafe_edit(fragment,new[len(anchor):]))
 
 
+def _covered_move(src,rows):
+    # Only a verified atomic relocation that removes this very line and
+    # restores the entire restriction can discharge an orphan move_from.
+    old,quote=src['before'],src['quote']
+    fragment=assembly.condition(old)
+    if (not _material_rule(quote) or not _material_rule(fragment) or old==fragment
+            or src['after'] or src['basis']!='source' or src['kind']=='evidence'):
+        return False
+    matches={(r['before'],r['after']) for r in rows
+             if r.get('operation')=='relocate' and r['field']==src['field']
+             and r.get('issueKey')==assembly.identity('material',quote)
+             and assembly.normalize(r['quote'])==assembly.normalize(quote)
+             and old in r['before'].splitlines() and old not in r['after'].splitlines()
+             and r['after'].splitlines().count(fragment)==1 and not r.get('guard')}
+    return len(matches)==1
+
+
 def _finish_moves(rows,content,evidence,origins):
+    # Collapse identical proposals before counting pair cardinality. Do not
+    # coalesce contradictory destinations, guards or different issue purposes.
+    seen=set()
+    for r in rows[:]:
+        if r.get('operation') not in ('move_from','move_target','move_to'):
+            continue
+        sig=tuple(r[k] for k in ('field','issueKey','basis','quote','before','after','operation','comparison'))
+        if sig in seen:
+            rows.remove(r)
+        seen.add(sig)
     moves={}
     for row in rows:
         if row.get('operation') in ('move_from','move_to','move_target'):
             key=(row['field'],row['issueKey'],row['quote'])
             moves.setdefault(key,[]).append(row)
-    for (field,_,quote),group in moves.items():
+    completed=set()
+    # Process complete pairs first, then check orphan rows against the
+    # actual successful operations, regardless of model order or issue key.
+    def is_orphan(item):
+        return all(r['operation']=='move_from' for r in item[1])
+    for (field,_,quote),group in sorted(moves.items(),key=is_orphan):
         src=next((r for r in group if r['operation']=='move_from'),None)
         dst=next((r for r in group if r['operation'] in ('move_to','move_target')),None)
+        if not dst and src:
+            for orphan in group[:]:
+                proof=(field,orphan['before'],quote,orphan['basis'],orphan['comparison'])
+                if _covered_move(orphan,rows) or (not orphan['after'] and proof in completed):
+                    rows.remove(orphan)
+                    group.remove(orphan)
+            if not group:
+                continue
         code='destination_missing' if not dst else 'source_missing' if not src else 'ambiguous'
         if len(group)==2 and src and dst and quote and field.startswith('content'):
             body=content[field]
@@ -464,7 +509,7 @@ def _finish_moves(rows,content,evidence,origins):
                     linked=[r for r in rows if r['field']==field and r.get('operation')=='relocate'
                             and r['quote']==quote and old in r['before'].splitlines()
                             and r.get('issueKey')==assembly.identity('material',quote)]
-                    if len(linked)==1:
+                    if len(linked)==1 and _covered_move(src,rows) and (intent or assembly.normalize(proposed)==assembly.normalize(anchor)):
                         ends=linked[0]['before'].splitlines()
                         target=ends[-1] if ends[0]==old else ends[0]
                         if anchor==target or anchor+'\n'+target in body:
@@ -472,12 +517,17 @@ def _finish_moves(rows,content,evidence,origins):
                             rows.remove(dst)
                             continue
                     code='material'
+                elif ((intent or assembly.normalize(proposed)==assembly.normalize(anchor))
+                      and assembly.repeated_instruction(fragment,anchor,quote,_heading(body,anchor))):
+                    new=anchor
+                    role='placement'
                 elif _under(body,anchor,('신청 방법','申請方法','申込方法','申し込み方法')):
-                    if ((intent or assembly.normalize(proposed)==assembly.normalize(anchor))
-                            and assembly.payment_match(fragment,anchor,quote,evidence)):
+                    proof,code=assembly.payment_proof(fragment,anchor,quote,evidence)
+                    if proof and (intent or assembly.normalize(proposed)==assembly.normalize(anchor)):
                         new=anchor
+                        dst['quote']=proof
                         role='payment'
-                    else:
+                    elif not code:
                         code='payment'
                 elif _under(body,anchor,('주요 내용','主な内容','주의사항','注意事項','이용 안내','利用案内')):
                     canonical=assembly.photo_sentence(fragment,anchor,quote,ja)
@@ -493,10 +543,14 @@ def _finish_moves(rows,content,evidence,origins):
                 else:
                     code='section'
                 if new and _relocate(dst,body,old,anchor,new):
+                    if role:
+                        completed.add((field,old,quote,src['basis'],src['comparison']))
+                    if role=='placement':
+                        dst.update(kind='style',comparison='wording',reason='정확한 안내를 해당 구역에 유지하고 중복된 행만 정리합니다.')
                     if role=='photo':
                         dst.update(kind='fact',comparison='summary_change',reason='참가 조건에서 분리된 촬영 제외 결과를 사전 요청 안내에 연결합니다.')
                     if role=='payment':
-                        dst.update(reason='입금 기한과 명의가 명시된 신청 방법을 유지하고 참가 조건의 중복 안내만 정리합니다.')
+                        dst.update(kind='style',comparison='wording',reason='입금 기한과 명의가 명시된 신청 방법을 유지하고 참가 조건의 중복 안내만 정리합니다.')
                     rows.remove(src)
                     continue
                 if new:
@@ -618,8 +672,7 @@ def quality_rows(model, source, facts, content, previous, *, editorial_rules=Non
             _manual(row)
         if (comparison in ('summary_change','translation_change') and row['basis']=='source'
                 and operation in ('replace','manual')
-                and (pairs:=_capacity_pairs(before)) and pairs==_capacity_pairs(matched)
-                and (not row['after'] or pairs==_capacity_pairs(row['after']))):
+                and (pairs:=_capacity_pairs(before)) and pairs==_capacity_pairs(matched)):
             row.update(kind='style',comparison='wording',reason='대상별 정원은 일치합니다. 필요하면 구분을 더 명확하게 표시하세요.')
         if (not row['after'].strip() or (operation!='move_to' and before.strip()==row['after'].strip())
                 or re.search(r'^(?:수정안|수정 방향|수정 지시|修正案)[:：]|(?:수정|추가|삭제|변경|교체)해\s*주세요[.!]?$|(?:修正|変更)してください。?$',row['after'].strip())):
@@ -629,7 +682,13 @@ def quality_rows(model, source, facts, content, previous, *, editorial_rules=Non
                 _manual(row,'완성된 변경 문구가 없습니다.' if operation!='manual' else '')
         if _capacity_pairs(before) and row['after'] and _capacity_pairs(row['after'])!=_capacity_pairs(before):
             if comparison:
-                row['guard']=assembly.diagnostic(response_row,'numbers')
+                old_pairs,new_pairs=_capacity_pairs(before),_capacity_pairs(row['after'])
+                changed_roles=[k for k in old_pairs if new_pairs and new_pairs[k]!=old_pairs[k]]
+                role=changed_roles[0] if len(changed_roles)==1 else None
+                code={'개인':'capacity_person','단체':'capacity_group'}.get(role,'capacity_both' if len(changed_roles)>1 else 'capacity_mapping')
+                row['guard']=assembly.diagnostic(response_row,code)
+                if role and max(old_pairs[role],new_pairs[role])<=9999:
+                    row['guard'].update(previous=old_pairs[role],proposed=new_pairs[role])
             _manual(row)
         if row.get('operation')=='manual':
             operation='manual'
@@ -662,10 +721,16 @@ def quality_rows(model, source, facts, content, previous, *, editorial_rules=Non
                 row['after']=''
         elif comparison=='summary_omission' and operation=='replace' and not row['after'].startswith(before):
             row['after']=''
-        if (_unsafe_edit(before,row['after']) or
+        if (comparison=='wording' and operation=='replace' and row['after']
+                and re.search(r'취소될\s*수|취소할\s*수|取り消される場合|キャンセルされる場合',before)
+                and not re.search(r'취소될\s*수|취소할\s*수|取り消される場合|キャンセルされる場合',row['after'])):
+            row['guard']=assembly.diagnostic(response_row,'cancellation')
+            _manual(row)
+        grade=assembly.grade_guard(before,row['after']) if row['after'] and operation=='replace' else ''
+        if (grade or _unsafe_edit(before,row['after']) or
                 (comparison=='wording' and operation=='replace' and assembly.restriction_risk(before,row['after']))):
             if comparison:
-                row['guard']=assembly.diagnostic(response_row,assembly.protected_difference(before,row['after']))
+                row['guard']=assembly.diagnostic(response_row,grade or assembly.protected_difference(before,row['after']))
             row['after']=''
             row['reason']='기존 조건이나 수치가 달라질 수 있어 해당 문장을 직접 확인해 주세요.'
         if row['after'] and (re.findall(r'https?://[^\s)]+',before)!=re.findall(r'https?://[^\s)]+',row['after']) or (operation!='move_to' and before==row['after'])):

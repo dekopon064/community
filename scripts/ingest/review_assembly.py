@@ -85,26 +85,153 @@ def coverage(row,content):
                 and '解説' in summary)
 
 
+_FEES={'体験料':'체험비','参加費':'참가비','受講料':'수강료'}
+_DAYS={'当日':'당일','翌日':'다음날','다음날':'다음날'}
+_OWNER=r'이용자이름으로|이용자명의로|이용자명으로|신청자명의로|신청자이름으로|신청자명으로'
+_PAY=r'(?:입금해(?:주세요|주시기바랍니다)|입금부탁드립니다|입금을부탁드립니다)'
+
+
 def payment_signature(text):
-    """Full instruction only. Missing payer in a shorter instruction is allowed."""
     line=normalize(text).rstrip('.。')
-    ko=re.fullmatch(r'신청당일(이용자이름으로|이용자명의로|신청자명의로)?(체험비|참가비|수강료)[을를]?입금해주세요',line)
-    ja=re.fullmatch(r'申(?:し)?込(?:み)?当日に、?(利用者名義で|利用者名で|申込者名義で)?(体験料|参加費|受講料)を(?:振り込んで|お振り込み)ください',line)
+    ko=re.fullmatch(r'신청(당일|다음날)(?:에)?('+_OWNER+r')?(체험비|참가비|수강료)[을를]?'+_PAY,line)
+    ja=re.fullmatch(r'申(?:し)?込(?:み)?(当日|翌日)に、?(利用者名義で|利用者名で|申込者名義で)?(体験料|参加費|受講料)を(?:振り込んで|お振り込み)ください',line)
     if not (ko or ja):
         return None
-    owner,fee=(ko or ja).groups()
-    return ({'体験料':'체험비','参加費':'참가비','受講料':'수강료'}.get(fee,fee),
+    day,owner,fee=(ko or ja).groups()
+    return (_DAYS.get(day,day),_FEES.get(fee,fee),
             'applicant' if owner and owner.startswith(('신청자','申込者')) else 'user' if owner else '')
 
 
-def payment_match(fragment,anchor,quote,evidence):
-    short,full,source=map(payment_signature,(fragment,anchor,quote))
-    if not short or not full or not source or not short[0]==full[0]==source[0]:
+def _payer(sentence):
+    m=re.fullmatch(r'입금(?:시|할때)(?:에는|에|는)?('+_OWNER+r')'+_PAY,normalize(sentence).rstrip('.'))
+    if m:
+        return 'user' if m[1].startswith('이용자') else 'applicant'
+
+
+def _restricted(text):
+    return bool(re.search(r'(?:만|에한해|의경우|한정|전용|제외|만해당|에한함)[:.\]]?$',normalize(text)))
+
+
+def _qualification(text):
+    return bool(re.search(r'명의|이름으로|명으로|입금자|예외|단,|다만|제외|입금기한|(?:다음날|당일).*입금',normalize(text)))
+
+
+def _payment_spans(text,short,full):
+    # Keep the original slice, including separators. Never join two fields,
+    # cross a heading, skip an unrelated sentence or scan past a blank line.
+    lines=list(re.finditer(r'[^\r\n]+?(?:[.!?](?=[ \t\r\n]|$)|(?=\r|\n|$))',text))
+    for i,line in enumerate(lines):
+        first=normalize(line[0]).rstrip('.')
+        fee_only=first in (short[1]+'를입금해주세요',short[1]+'을입금해주세요',short[1]+'입금안내',short[1]+'입금안내입니다')
+        if '\t' in line[0] or '|' in line[0]:
+            continue
+        if not fee_only and payment_signature(line[0])!=short:
+            continue
+        def near(j):
+            if j<0 or j>=len(lines):
+                return ''
+            left,right=sorted((i,j))
+            for k in range(left,right):
+                gap=text[lines[k].end():lines[k+1].start()]
+                if '\t' in lines[k+1][0] or '|' in lines[k+1][0]:
+                    return ''
+                if not re.fullmatch(r'[ ]*(?:\r?\n)?[ ]*',gap):
+                    return ''
+            return lines[j][0].strip()
+        if _restricted(near(i-1)):
+            yield ''
+            continue
+        j=i+1
+        if fee_only:
+            date=normalize(near(j)).rstrip('.')
+            if date not in ('입금기한은신청'+short[0]+'입니다','신청'+short[0]+'에입금해주세요'):
+                yield ''
+                continue
+            j+=1
+        elif normalize(near(j)).rstrip('.') in ('입금시유의사항입니다','입금시다음사항을확인해주세요'):
+            j+=1
+        payer=_payer(near(j))
+        if not payer or payer!=full[2] or _qualification(near(j+1)):
+            yield ''
+            continue
+        yield text[line.start():lines[j].end()].strip()
+
+
+def payment_proof(fragment,anchor,quote,evidence):
+    """Return only a contiguous, validated proof and a closed diagnostic code."""
+    short,full=map(payment_signature,(fragment,anchor))
+    if not short or not full or short[:2]!=full[:2] or short[2] and short!=full:
+        return '', 'payment'
+    source=payment_signature(quote)
+    if source==full:
+        # A quotation cut out of a longer conditional sentence is not
+        # sufficient to promote a scoped instruction to a general rule.
+        found=False
+        for text in set(evidence):
+            if quote not in text:
+                continue
+            lines=['',*text.splitlines(),'']
+            indices=[i for i,line in enumerate(lines) if quote in line]
+            if (len(indices)!=1 or payment_signature(lines[indices[0]])!=full
+                    or _restricted(lines[indices[0]-1]) or _qualification(lines[indices[0]+1])):
+                return '', 'payment_context'
+            found=True
+        return (quote,'') if found else ('','payment_context')
+    if source and source!=short:
+        return '', 'payment'
+    if not full[2] or not quote.strip():
+        return '', 'payment'
+    # Repeated copies of a source snapshot are harmless. Multiple matching
+    # procedures within one snapshot, or contradictory evidence, are not.
+    proofs=set()
+    for text in set(evidence):
+        if short[1] not in text:
+            continue
+        # An independently stated and conflicting payer or deadline for the
+        # same charge must never be resolved by picking the convenient span.
+        for line in text.splitlines():
+            claimed=payment_signature(line)
+            if claimed and claimed[1]==full[1] and claimed not in (short,full):
+                return '', 'payment_context'
+        spans=list(_payment_spans(text,short,full))
+        if len(spans)>1:
+            return '', 'payment_context'
+        if spans:
+            proofs.update(spans)
+    if len(proofs)!=1:
+        return '', 'payment_context'
+    proof=next(iter(proofs))
+    # A random overlapping token does not identify a payment procedure.
+    cited=normalize(quote).rstrip('.')
+    if (proof and len(proof)<=400 and normalize(proof).startswith(cited)
+            and (source==short or cited==normalize(proof).rstrip('.') or
+                 cited in (short[1]+'입금안내',short[1]+'입금안내입니다',short[1]+'를입금해주세요',short[1]+'을입금해주세요'))):
+        return proof,''
+    return '', 'payment_context'
+
+
+def repeated_instruction(fragment,anchor,quote,headings):
+    # Only self-contained, unchanged instructions. A condition fragment,
+    # a scope-changing heading or a loose paraphrase is not proof.
+    line=normalize(fragment)
+    if not line or line!=normalize(anchor) or line!=normalize(quote):
         return False
-    if any(owner and owner!=full[1] for owner in (short[1],source[1])):
+    if re.search(r'제외|한정|에한해|대상자|만가능|단체|보호자|限定|以外|団体|保護者|https?://',line):
         return False
-    # A payer not present in the short quote must be grounded elsewhere.
-    return full==source or any(payment_signature(line)==full for text in evidence for line in text.splitlines())
+    if headings in ('신청 방법','申請方法','申込方法','申し込み方法'):
+        return bool(re.fullmatch(r'(?:공식)?(?:홈페이지|누리집|예약사이트)에서(?:신청|예약)해주세요[.]?',line))
+    if headings in ('장소','장소 안내','장소·집결','주요 내용','이용 안내'):
+        return bool(re.fullmatch(r'(?:관람장소|행사장소|집결장소):[가-힣A-Za-z0-9·-]{2,40}',line))
+    return False
+
+
+def grade_guard(before,after):
+    def grades(line):
+        return re.findall(r'(?:초등(?:학교|고학년)?|小学校)?(\d{1,2})[~～〜-](\d{1,2})(?:학년|年生)',normalize(line))
+    old,new=grades(before),grades(after)
+    if old and old!=new:
+        return 'grade_range' if new else 'grade_missing'
+    return ''
 
 
 def photo_sentence(fragment,anchor,quote,ja):

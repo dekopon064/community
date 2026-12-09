@@ -105,6 +105,13 @@ const checks:Record<string,string>={
   invalid_target:'목적지에 원문 근거가 없거나 위치 지정과 문장 교체가 섞였습니다.',
   section:'이동할 구역의 역할을 확인할 수 없습니다.',
   ambiguous:'연결할 두 위치를 한 쌍으로 특정할 수 없습니다.',
+  payment_context:'입금 기한과 명의가 같은 신청 절차에 적용되는지 원문에서 확인하세요.',
+  capacity_both:'개인·단체 정원이 모두 변경됩니다.',
+  capacity_person:'개인 정원이 변경됩니다.',
+  capacity_group:'단체 정원이 변경됩니다.',
+  capacity_mapping:'개인·단체별 정원과 적용 단위를 수정안에서 구분할 수 없습니다.',
+  grade_missing:'기존 학년 범위를 수정안에서 확인할 수 없습니다.',
+  grade_range:'기존 학년 범위와 수정안의 범위가 다릅니다.',
   payment:'신청 기한·입금 대상·명의 조건이 모두 유지되는지 확인하세요.',
   photo:'촬영 제외 조건과 사전 요청의 관계를 확인할 수 없습니다.',
   material:'기존 재료 안내와 반출 제한의 적용 범위가 대응하는지 확인하세요.',
@@ -115,12 +122,13 @@ const checks:Record<string,string>={
   instruction:'완성된 문장 대신 편집 지시가 반환됐습니다.',
   link:'기존 링크가 변경되거나 사라질 수 있습니다.',
   numbers:'수치 또는 대상별 정원·단위가 유지되는지 확인하세요.',
+  cancellation:'취소 가능성이 확정적인 취소로 바뀌거나 조건이 사라질 수 있습니다.',
   obligation:'보호자·필수·권장 등 적용 조건이 유지되는지 확인하세요.',
   scope:'기존 조건과 적용 범위가 그대로 유지되는지 자동으로 확인하지 못했습니다.',
   evidence:'원문에서 사실 관계를 먼저 확인해야 합니다.',
 };
 const operationNames:Record<string,string>={manual:'직접 확인',move_from:'이동할 행',move_to:'이동할 위치',move_target:'목적지 지정',replace:'교체',insert_after:'추가',qualify:'조건 보완',delete_duplicate:'중복 정리'};
-type Finding={guard?:{code:string;operation:string;assessment:keyof typeof priorities};operation?:string;kind:'fact'|'evidence'|'style';issueKey?:string;comparison?:string;field:keyof CandidateContent;section:string;before:string;after:string;quote:string;reason:string};
+type Finding={guard?:{code:string;previous?:number;proposed?:number;operation:string;assessment:keyof typeof priorities};operation?:string;kind:'fact'|'evidence'|'style';issueKey?:string;comparison?:string;field:keyof CandidateContent;section:string;before:string;after:string;quote:string;reason:string};
 function validSuggestion(f:Finding,value:string){
   if(f.guard||typeof value!=='string'||typeof f.after!=='string'||f.kind==='evidence'||!f.before?.trim()||value.indexOf(f.before)<0||value.indexOf(f.before)!==value.lastIndexOf(f.before))return false;
   if(f.operation==='delete_duplicate'){
@@ -355,10 +363,12 @@ function EditorialFinding({finding:f,id,version,saved,content,change,locked,last
   }
   return <div className="my-3 space-y-1 break-words">
     <p>{f.field.endsWith('Ko')?'한국어':'일본어'} · {f.section} · {f.reason}</p>
-    {f.quote&&<blockquote>근거 · {f.quote}</blockquote>}{move.length?<MovePreview parts={move}/>:<>{f.before&&<p>검수한 문장 · {f.before}</p>}{applicable&&<p className="whitespace-pre-wrap">{f.operation==='delete_duplicate'?'제안 · 바로 옆에 같은 내용이 있는 중복 행 한 줄 삭제':f.operation==='relocate'?'제안 · 두 위치를 함께 수정합니다.\n'+f.after:'제안 · '+f.after}</p>}</>}
+    {f.quote&&<blockquote className="whitespace-pre-line">근거 · {f.quote}</blockquote>}{move.length?<MovePreview parts={move}/>:<>{f.before&&<p>검수한 문장 · {f.before}</p>}{applicable&&<p className="whitespace-pre-wrap">{f.operation==='delete_duplicate'?'제안 · 바로 옆에 같은 내용이 있는 중복 행 한 줄 삭제':f.operation==='relocate'?'제안 · 두 위치를 함께 수정합니다.\n'+f.after:'제안 · '+f.after}</p>}</>}
     {f.guard&&checks[f.guard.code]&&<details className="text-sm">
       <summary className="cursor-pointer py-3 font-semibold">수정안 확인이 필요한 이유</summary>
-      <p>{checks[f.guard.code]}</p>
+      <p>{checks[f.guard.code]}{['capacity_person','capacity_group'].includes(f.guard.code)
+        &&Number.isInteger(f.guard.previous)&&Number.isInteger(f.guard.proposed)
+        &&<> 기존 {f.guard.previous}명 → 제안 {f.guard.proposed}명</>}</p>
       <p>AI 판단 · {priorities[f.guard.assessment]} · {operationNames[f.guard.operation]} ({f.guard.code})</p>
     </details>}
     {conflict&&<p role="status">현재 초안과 수정 위치가 겹치거나 편집값이 달라졌습니다. 해당 문장을 확인하세요.</p>}

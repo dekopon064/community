@@ -245,6 +245,10 @@ class EditorialTests(unittest.TestCase):
             self.assertEqual(json.loads(request['input'][0]['content'])['fullContext'],content)
 
 def safety_packet(case):
+    if case=='split':
+        return split_packet()
+    if case=='limits':
+        return limit_packet()
     if case in ('craft','exhibit'):
         return realistic_packet(case)
     if case=='scope':
@@ -341,7 +345,7 @@ def realistic_packet(case):
             dest['before']='**申込当日**に、利用者名義で体験料をお振り込みください。'
             dest['after']=dest['before']
         for r in (pay,dest):
-            r.update(kind='style',comparison='wording',quote='신청 당일 체험비를 입금해주세요.')
+            r.update(kind='style',comparison='wording')
         mat=find('materials','replace')
         broad=('- **참가 조건:** ' if ko else '- **参加条件**：')+mat['after']
         intro='자개와 프레임은 수시로 바뀝니다.' if ko else '貝片とフレームは随時変わります。'
@@ -354,6 +358,38 @@ def realistic_packet(case):
             '[주요 내용]' if ko else '[主な内容]',venue['before'],intro+'\\',mat['before'],'',promo+'\\',photo['before'],'',
             '[신청 방법]' if ko else '[申請方法]',dest['before']+'\\',
             '입금 확인 후 예약이 확정됩니다.' if ko else '入金確認後に予約が確定します。'])
+    return p
+
+
+def split_packet():
+    # No single sentence states both the date and payer. The model sends only
+    # the source half of a move alongside a complete scope correction.
+    p=realistic_packet('craft')
+    p['source']=p['source'].replace('신청 당일 이용자 이름으로 체험비를 입금해 주세요.\n','')
+    p['source']+='\n입금시에는 이용자명으로 입금을 부탁드립니다.'
+    p['fixes']=[r for r in p['fixes'] if not (r['issueKey'].startswith('placement') and r['operation']=='move_to')]
+    for r in p['fixes']:
+        if r['issueKey']=='payment' or r['issueKey'].startswith('placement'):
+            r.update(kind='fact',comparison='summary_change')
+            if r['issueKey']=='payment':
+                r['quote']='신청 당일 체험비를 입금해주세요.'
+            if r['issueKey'].startswith('placement'):
+                r['issueKey']='material_position'
+        if r['operation']=='move_to':
+            r.update(operation='move_target',after='')
+    return p
+
+
+def limit_packet():
+    p=safety_packet('capacity')
+    grade='초등 고학년 (3~6 학년) 이상 신청 권장'
+    p['source']+='\n'+grade
+    for field,before,after in [('contentKo','초등학교 3~6학년 이상에게 신청을 권장합니다.','초등학생에게 신청을 권장합니다.'),
+                               ('contentJa','小学校3～6年生以上の方におすすめします。','小学生におすすめします。')]:
+        p['content'][field]+='\n'+before
+        p['fixes'].append(result_row(field,before,after,grade,key='grades',operation='replace',kind='style',comparison='wording'))
+    p['fixes'][0]['after']='정원은 개인 20명, 단체 30명입니다.'
+    p['fixes'][1]['after']='定員は団体を含め合計45名です。'
     return p
 
 
@@ -407,7 +443,7 @@ class AdviceSafetyTests(unittest.TestCase):
             self.assertEqual(len(rows),8)
             self.assertEqual(len({(r['issueKey'],r['comparison']) for r in rows}),4)
             self.assertEqual(sum(r['operation']=='relocate' for r in rows),6)
-            self.assertTrue(all(r['kind']=='fact' and r['after'] for r in rows))
+            self.assertTrue(all(r['kind']==('style' if r['issueKey']=='payment' else 'fact') and r['after'] for r in rows))
             for r in rows:
                 if r['issueKey']=='materials':
                     self.assertEqual(r['comparison'],'summary_change')
@@ -516,7 +552,7 @@ class AdviceSafetyTests(unittest.TestCase):
         self.assertIn('location_multiple',[r.get('guard',{}).get('code') for r in result])
         for changes,code in [({'quote':'없는 근거'},'quote'),({'after':''},'empty'),
                              ({'after':'수정 방향: 바꾸기'},'instruction'),
-                             ({'after':'정원 90명'},'numbers')]:
+                             ({'after':'정원 90명'},'capacity_mapping')]:
             data=safety_packet('capacity')
             data['fixes']=[dict(data['fixes'][0],**changes)]
             rejected,=self.run_packet(data)
@@ -558,6 +594,104 @@ class AdviceSafetyTests(unittest.TestCase):
         self.assertEqual(len({r['issueKey'] for r in rows}),4)
         self.assertEqual(sum(r['operation']=='relocate' for r in rows),6)
         self.assertEqual(sum(r['kind']=='fact' for r in rows),6)
+
+    def test_split_payment_and_orphan_are_resolved_after_assembly(self):
+        p=split_packet()
+        for label in ('original','reverse','new keys'):
+            if label=='reverse':
+                p['fixes'].reverse()
+            if label=='new keys':
+                orphan=next(r for r in p['fixes'] if r['issueKey']=='material_position')
+                p['fixes'].extend([dict(orphan,issueKey='also_move'),dict(orphan)])
+            rows=self.run_packet(p)
+            self.assertEqual((len(rows),sum(r['operation']=='manual' for r in rows)),(8,0))
+            self.assertEqual(len({r['issueKey'] for r in rows if r['kind']=='fact'}),3)
+            self.assertEqual(len({r['issueKey'] for r in rows if r['kind']=='style'}),1)
+            for r in rows:
+                if r['kind']=='style':
+                    self.assertIn('입금시에는 이용자명으로',r['quote'])
+                    self.assertIn(r['quote'],p['source'])
+                    self.assertRegex(r['after'],'이용자 이름으로|利用者名義で')
+                    self.assertEqual(r['operation'],'relocate')
+                self.assertTrue(r['after'])
+                self.assertNotIn('guard',r)
+
+    def test_new_procedure_and_three_sentences(self):
+        from ingest.review_assembly import payment_proof
+        for fee,ja in [('수강료','受講料'),('참가비','参加費')]:
+            short=f'신청 다음 날 {fee}를 입금해 주세요.'
+            owner='입금할 때는 신청자 명의로 입금을 부탁드립니다.'
+            dest=f'申込翌日に、申込者名義で{ja}をお振り込みください。'
+            for first in (short,fee+' 입금 안내입니다.\n입금 기한은 신청 다음 날입니다.'):
+                for sep in ('\n',' '):
+                    proof=first+sep+owner
+                    for quote in [proof,first.splitlines()[0]]:
+                        self.assertEqual(payment_proof(short,dest,quote,[proof]),(proof,''))
+
+    def test_no_crossing_evidence_boundaries(self):
+        from ingest.review_assembly import payment_proof
+        src='신청 당일 체험비를 입금해주세요.'
+        dst='신청 당일 이용자 이름으로 체험비를 입금해 주세요.'
+        payer='입금시에는 이용자명으로 입금을 부탁드립니다.'
+        ok=src+'\n'+payer
+        for texts in ([src,payer],[src+'\t'+payer],[src+'\n\t'+payer],[src+' | '+payer],
+                      [ok,'신청 당일 신청자 명의로 체험비를 입금해 주세요.'],[src+'\n\n'+payer],['[A]\n'+src+'\n[B]\n'+payer],
+                      [src+'\n| 다른 비용 |\n'+payer],[src+'\n예약 마감\n'+payer],
+                      ['성인 참가자만 '+ok],['성인 참가자만\n'+ok],
+                      [ok+'\n단, 단체는 제외합니다.'],[ok+'\n입금시에는 신청자명으로 입금을 부탁드립니다.'],
+                      [ok+'\n[다른 강좌]\n'+ok],[src+'\n보증금 '+payer],[src+'\n'+payer.replace('이용자','보호자')]):
+            self.assertEqual(payment_proof(src,dst,src,texts),('','payment_context'),texts)
+        for change in ('다음 날','보호자','보증금'):
+            altered=dst.replace({'다음 날':'당일','보호자':'이용자','보증금':'체험비'}[change],change)
+            self.assertFalse(payment_proof(src,altered,src,[ok])[0])
+
+    def test_orphan_not_removed_without_complete_proof(self):
+        for bad in ('other field','distinct quote','missing correction','conflict'):
+            p=split_packet()
+            rows=p['fixes']
+            orphan=next(r for r in rows if r['issueKey']=='material_position' and r['field']=='contentKo')
+            correction=next(r for r in rows if r['issueKey']=='materials' and r['field']=='contentKo')
+            if bad=='other field':
+                rows.remove(next(r for r in rows if r['issueKey']=='materials' and r['field']=='contentJa'))
+                orphan=next(r for r in rows if r['issueKey']=='material_position' and r['field']=='contentJa')
+            if bad=='distinct quote':
+                orphan['quote']='신청 당일 체험비를 입금해주세요.'
+            if bad=='missing correction':
+                rows.remove(correction)
+            if bad=='conflict':
+                rows.append(dict(orphan,operation='move_target',before='진행 방식: 오프라인'))
+            result=self.run_packet(p)
+            self.assertTrue(any(r.get('issueKey')=='material_position' and r['field']==orphan['field']
+                                and r.get('guard') and not r['after'] for r in result),bad)
+
+    def test_limits_belong_to_receipt_not_candidate(self):
+        rows=self.run_packet(limit_packet())
+        self.assertTrue(all(r['kind']=='style' and r['operation']=='manual' and not r['after'] for r in rows))
+        self.assertEqual(rows[0]['guard'],dict(operation='replace',assessment='fact',code='capacity_person',previous=15,proposed=20))
+        self.assertEqual([r['guard']['code'] for r in rows[1:]],['capacity_mapping','grade_missing','grade_missing'])
+        for old,new,code in [('3~6학년 이상 권장','3~5학년 이상 권장','grade_range'),
+                             ('예약이 취소될 수 있습니다.','예약이 반드시 취소됩니다.','cancellation'),
+                             ('어린이 보호자 동반 필수','어린이 보호자 동반 권장','obligation')]:
+            row=result_row('contentKo',old,new,old,operation='replace',kind='style',comparison='wording')
+            result,=self.run_packet(dict(fixes=[row],content={'contentKo':old},source=old))
+            self.assertEqual(result['guard']['code'],code)
+            self.assertFalse(result['after'])
+
+    def test_placement_needs_role_and_verbatim_proof(self):
+        for heading,line in [('장소 안내','집결 장소: 시민회관 북문'),('신청 방법','공식 홈페이지에서 예약해 주세요.')]:
+            old='- **참가 조건:** '+line
+            base=result_row('contentKo',old,'',line,operation='move_from',comparison='summary_change')
+            anchor='**'+line+'**'
+            target=dict(base,before=anchor,operation='move_target')
+            # Add a second issue key that only identifies the source.
+            p=dict(source=line,content={'contentKo':'[대상]\n누구나\n'+old+'\n['+heading+']\n'+anchor+'\n기타 안내'},
+                   fixes=[dict(base,issueKey='duplicate'),target,base])
+            result,=self.run_packet(p)
+            self.assertEqual((result['kind'],result['operation']),('style','relocate'))
+            self.assertIn(line,result['after'])
+            self.assertNotIn(old,result['after'])
+            p['content']['contentKo']=p['content']['contentKo'].replace(heading,'참가 자격')
+            self.assertTrue(all(not r['after'] for r in self.run_packet(p)))
 
     def test_explicit_delete(self):
         line='- **문의:** 안내 데스크'
@@ -621,9 +755,15 @@ def worker_fixture(sql,case=None):
     result=read()['result']
     if case:
         entry=next(r for r in sql('select public.quality_batch_catalog()',[]) if r['id']==candidate)
-        assert entry['fact']==(case not in ('capacity','exhibit')) and models==['candidate_quality'],result
-        assert [r.get('operation') for r in result]=={'craft':['relocate']*3+['insert_after','relocate','insert_after']+['relocate']*2,'exhibit':['replace']*2+['manual']*2,'empty':['manual']*4,'move':['relocate']*2,'capacity':['replace']*2,'scope':['relocate']*4+['insert_after']+['relocate']*2+['insert_after']}[case],result
+        assert entry['fact']==(case not in ('capacity','exhibit','limits')) and models==['candidate_quality'],result
+        assert [r.get('operation') for r in result]=={'limits':['manual']*4,'split':['relocate']*3+['insert_after','relocate','insert_after']+['relocate']*2,'craft':['relocate']*3+['insert_after','relocate','insert_after']+['relocate']*2,'exhibit':['replace']*2+['manual']*2,'empty':['manual']*4,'move':['relocate']*2,'capacity':['replace']*2,'scope':['relocate']*3+['insert_after','relocate','insert_after']+['relocate']*2}[case],result
         assert sql('select candidate from public.fixture where id=$1',[candidate])==detail
+        if case=='limits':
+            assert {r['guard']['code'] for r in result}=={'capacity_person','capacity_mapping','grade_missing'}
+            assert result[0]['guard']['previous']==15 and result[0]['guard']['proposed']==20
+        if case=='split':
+            assert len({r['issueKey'] for r in result})==4
+            assert all('이용자명으로' in r['quote'] and r['kind']=='style' for r in result[-2:])
         if case=='empty':
             assert all(r['guard']['code']=='empty' for r in result)
         return dict(source=packet['source'],content=packet['content'],result=result,fact=entry['fact'])
@@ -804,5 +944,5 @@ if __name__=='__main__' and '--sql-fixture' in sys.argv:
             raise RuntimeError(reply['error'])
         return reply.get('value')
     receipt=worker_fixture(query)
-    receipt['safety']={case:worker_fixture(query,case) for case in ('empty','move','capacity','scope','craft','exhibit')}
+    receipt['safety']={case:worker_fixture(query,case) for case in ('empty','move','capacity','scope','craft','exhibit','split','limits')}
     print(json.dumps({'receipt':receipt}),flush=True)
