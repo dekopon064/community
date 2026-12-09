@@ -187,6 +187,37 @@ def translation_findings(content, context):
     return findings
 
 
+def _source_quote(quote, permitted):
+    """Return actual source text. Never stitch cells, sections or fields together."""
+    if not quote.strip():
+        return ''
+    if any(quote in text for text in permitted):
+        return quote
+    # Allow wrapping in prose, not tab-separated columns, tables or list items.
+    boundary = r'\t|\r?\n[ \u00a0]*(?:\r?\n|[-*•#|>\[]|\d+[.)][ ])'
+    def prose(text):
+        return '|' not in text and not re.search(boundary, text)
+    if not prose(quote):
+        return ''
+    parts = re.split(r'[ \u00a0\r\n]+', quote.strip())
+    if len(parts) < 2:
+        return ''
+    pattern = re.compile(r'[ \u00a0\r\n]+'.join(map(re.escape, parts)))
+    for text in permitted:
+        for match in pattern.finditer(text):
+            exact = match.group()
+            if len(exact) <= 1200 and prose(exact):
+                return exact
+    return ''
+
+
+def _verified_location(text, before):
+    if not before.strip():
+        return ''
+    start = text.find(before)
+    return before if start >= 0 and text.find(before, start+1) < 0 else ''
+
+
 def quality_rows(model, source, facts, content, previous, *, editorial_rules=None):
     checked = reviewed_excerpts(content, previous)
     def unchecked_text(field, text):
@@ -238,12 +269,27 @@ def quality_rows(model, source, facts, content, previous, *, editorial_rules=Non
         if field not in content or row['kind'] not in ('fact','style','evidence') or not row['reason'].strip() or not row['section'].strip():
             raise QualityInputError('invalid_review')
         permitted = evidence + ([content.get('contentKo',''),content.get('titleKo','')] if comparison=='translation_change' else [])
-        if (row['kind']=='fact' and not quote.strip()) or (quote and not any(quote in v for v in permitted)):
-            raise QualityInputError('unanchored_quality_review')
-        if row['kind']=='evidence' or operation=='manual' or (before and content[field].count(before)!=1) or not before.strip():
-            if comparison is None and (not before.strip() or content[field].count(before)!=1):
-                raise QualityInputError('unanchored_quality_review')
-            row['before']=before if before and content[field].count(before)==1 else ''
+        matched = _source_quote(quote, permitted)
+        location = _verified_location(content[field], before)
+        missing_quote = not matched and (row['kind']=='fact' or bool(quote.strip()))
+        if missing_quote or not location:
+            # Isolate one ungrounded suggestion. Do not persist the model's
+            # unsupported claim, replacement, excerpt or cross-language grouping.
+            reasons = []
+            if missing_quote:
+                reasons.append('원문에서 인용 근거를 확인할 수 없습니다.' if quote.strip()
+                               else '사실 차이를 뒷받침할 원문 인용이 없습니다.')
+            if not location:
+                reasons.append('수정 위치를 한 곳으로 특정할 수 없습니다. 해당 구역을 확인해 주세요.')
+            section = row['section'].strip().strip('[]')
+            if not section or '['+section+']' not in content[field]:
+                section = {'title':'제목','summary':'한 줄 요약','content':'본문'}[field[:-2]]
+            verified.append(dict(field=field, section=section, before=location, quote=matched,
+                                 kind='evidence', comparison='source_check', operation='manual',
+                                 after='', reason=' '.join(reasons)))
+            continue
+        row['quote'] = matched
+        if row['kind']=='evidence' or operation=='manual':
             row['after']=''
         if row.get('basis')=='weekday_assignment' and row['kind']!='style':
             from ingest.editorial_evidence import schedule_assignment

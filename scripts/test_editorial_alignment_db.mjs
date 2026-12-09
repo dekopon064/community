@@ -40,6 +40,11 @@ try {
    const message=JSON.parse(line);
    if(message.receipt){receipt=message.receipt;continue;}
    try{
+     if(message.query==='apply-partial-quality-migration'){
+       await db.exec(await migration('20261209065300_partial_candidate_quality.sql'));
+       child.stdin.write(JSON.stringify({value:true})+'\n');
+       continue;
+     }
      const args=message.args.map(v=>typeof v==='object'?JSON.stringify(v):v);
      const result=await db.query(message.query,args);
      child.stdin.write(JSON.stringify({value:Object.values(result.rows[0]??{})[0]??null})+'\n');
@@ -48,6 +53,8 @@ try {
  assert.equal((await exit)[0],0);
  assert.equal(receipt.result.length,2);
  assert.equal(receipt.prior.length,15);
+ assert.equal(receipt.partial.length,6);
+ console.log('PASS 19 eligible / 17 selected, failed-only 8, unknown excluded, partial evidence, stale skip, explicit retry and stop guards');
  console.log('PASS retained 4+11, latest rules, stale/replay blocked, 5 initial + 13 rechecks, two untouched');
  await mkdir('.next/cache',{recursive:true});
  await writeFile('.next/cache/editorial-test-receipt.json',JSON.stringify(receipt));

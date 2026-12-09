@@ -45,6 +45,34 @@ class EditorialTests(unittest.TestCase):
         provider.return_value.review_advice.return_value={'rows':rows}
         return quality_rows(provider,source,facts or {},content,{})
 
+    def test_partial_references_and_language_isolation(self):
+        packet=group_packet()
+        ko,ja=packet['fixes']
+        for source in ('seoul_reservation','myseoul_program','seoul_culture_portal'):
+            for invalid in (dict(ja,quote=''),dict(ja,quote='가짜 인용'),dict(ja,before='없는 위치')):
+                rows=self.review(packet['content'],[ko,invalid],{'sourceName':source})
+                self.assertEqual([r['kind'] for r in rows],['fact','evidence'])
+                self.assertEqual(rows[0]['after'],QUOTE)
+                self.assertFalse(rows[1]['after'])
+                self.assertNotIn('가짜 인용',str(rows))
+                self.assertNotIn('없는 위치',str(rows))
+        rows=self.review({'contentKo':KO+'\n'+KO},[ko])
+        self.assertEqual((rows[0]['kind'],rows[0]['before'],rows[0]['after']),('evidence','',''))
+        self.assertEqual(self.review(packet['content'],[]),[])
+        with self.assertRaises(ValueError):
+            self.review(packet['content'],[ko,dict(ja,field='bad')])
+
+    def test_exact_source_whitespace_and_boundaries(self):
+        packet=group_packet()
+        for wrap in ('  ','\r\n','\u00a0'):
+            original=QUOTE.replace('해설을 원하는','해설을'+wrap+'원하는')
+            row,=self.review(packet['content'],packet['fixes'][:1],source=original)
+            self.assertEqual((row['kind'],row['quote']),('fact',original))
+        for gap in ('\t','\n\n',' | ','\n- ','\n[안내]\n'):
+            original=QUOTE.replace('해설을 원하는','해설을'+gap+'원하는')
+            row,=self.review(packet['content'],packet['fixes'][:1],source=original)
+            self.assertEqual((row['kind'],row['after'],row['quote']),('evidence','',''))
+
     def test_table_layout_and_legacy(self):
         for weekday,weekend,clock in [('평일','주말 및 공휴일','13:30'),('수요일','토요일','11:40')]:
             table=f'<table><tr><th>{weekday}</th><th>{weekend}</th></tr><tr><td>10:00</td><td rowspan="2">10:00</td></tr><tr><td>{clock}</td></tr><tr><td>15:00</td><td rowspan="2">15:00</td></tr><tr><td>16:30</td></tr></table>'
@@ -343,6 +371,81 @@ def worker_fixture(sql):
     for i,item in enumerate(ids):
         assert rpc('assistance_read',dict(p_kind='quality',p_id=item,p_version=version))['result']==([] if i<18 else prior)
     assert len(models)==21
+    def all_rows():
+        index={r['id']:r for r in sql('select public.quality_batch_catalog()',[])}
+        return [index[item] for item in ids]
+
+    def queue(selected):
+        request=str(uuid4())
+        assert rpc('quality_batch_prepare',dict(p_run=request,p_items=selected))
+        return request
+
+    def check(item):
+        return rpc('assistance_read',dict(p_kind='quality',p_id=item,p_version=version))
+
+    # A completed set followed by eight confirmed failures and an unresolved attempt.
+    for i,item in enumerate(ids[11:],11):
+        sql("update machimoa_review.review_assistance set result=null,quality_failure=case when $2 then 'unanchored_quality_review' end, quality_retry_used=false where item=$1",[item,i<19])
+    def eligible_count():
+        run_id=queue(all_rows())
+        states=rpc('quality_batch_status',dict(p_run=run_id))
+        return sum(step['state']=='waiting' for step in states)
+    assert eligible_count()==11
+    assert sql('apply-partial-quality-migration',[])
+    assert eligible_count()==19
+    assert len(models)==21
+    original=all_rows()
+    available=[r for r in original if r['retryAllowed']]
+    assert len(available)==19 and original[-1]['quality']=='unknown'
+    failed=[r for r in available if r['quality']=='incomplete']
+    assert len(failed)==8
+    untouched=[check(item) for item in ids[:11]]
+    korean,japanese=packet['fixes']
+    valid=[korean]+[result_row(field,packet['content'][field],text,'',kind='style',comparison='wording',
+                                operation='replace',key=field) for field,text in
+                    [('titleKo','단체 해설 안내'),('titleJa','団体向けの解説'),('summaryKo','해설 참여 안내'),('summaryJa','解説のご案内')]]
+    invalid=dict(japanese,quote='가짜 원문 인용')
+    replies=iter([valid+[invalid],[invalid],[],[],[],[],[],[]])
+    def mixed(stage,data):
+        empty(stage,data)
+        return {'rows':next(replies)}
+    provider.review_advice.side_effect=mixed
+    before=len(models)
+    batch=queue(failed)
+    assert worker.quality_batch(batch)['counts']['completed']==8
+    assert len(models)-before==8 and [check(item) for item in ids[:11]]==untouched
+    partial=check(ids[11])['result']
+    assert [r['kind'] for r in partial]==['fact','evidence']+['style']*4
+    assert sum(bool(r['after']) for r in partial)==5 and '가짜 원문 인용' not in str(partial)
+    only_evidence=check(ids[12])['result']
+    assert len(only_evidence)==1 and only_evidence[0]['kind']=='evidence'
+    assert all_rows()[12]['manual'] and not all_rows()[12]['fact'] and check(ids[13])['result']==[]
+    assert not check(ids[-1])['retryAllowed']
+    for item in ids[11:19]:
+        sql("update machimoa_review.review_assistance set result=null,quality_failure='invalid_review',quality_retry_used=true where item=$1",[item])
+    # Explicit retries can follow a second confirmed failure. No replay or implicit retry.
+    again=all_rows()
+    assert sum(bool(r['retryAllowed']) for r in again)==19
+    provider.review_advice.side_effect=empty
+    before=len(models)
+    batch=queue(again[2:19])
+    assert worker.quality_batch(batch)['counts']['completed']==17
+    assert len(models)-before==17 and [check(item) for item in ids[:2]]==untouched[:2]
+    assert worker.quality_batch(batch)['code']=='queue_snapshot_changed'
+    assert len(models)-before==17
+    batch=queue([again[-1],again[2],again[0]])
+    sql('update public.fixture set candidate=$1 where id=$2',[{**detail,'id':ids[0],'version':'e'*64},ids[0]])
+    assert worker.quality_batch(batch)['counts']['state_skipped']==3
+    assert len(models)-before==17
+    for pos,exception,expected in [(3,TimeoutError(),'quality_response_unknown'),(5,None,'quality_provider_stop')]:
+        from ingest.ai_errors import AiJobError
+        provider.review_advice.side_effect=exception or AiJobError('ai_http_429')
+        before_calls=provider.review_advice.call_count
+        response=worker.quality_batch(queue(all_rows()[pos:pos+2]))
+        assert response['code']==expected and response['counts']['unprocessed']==1,response
+        assert provider.review_advice.call_count==before_calls+1 and check(ids[pos])['result']==[]
+    assert not check(ids[3])['retryAllowed']
+    assert len(models)==46
     # Lost receipt: keep the last success readable, block replay even on another tab.
     uncertain=prepare(successful)
     assert rpc('assistance_quality_take',dict(p_run=uncertain))['recheck']
@@ -350,8 +453,8 @@ def worker_fixture(sql):
     assert not rpc('assistance_quality_prepare',dict(p_id=candidate,p_version=version,p_run=str(uuid4()),p_previous=uncertain))
     sql('update public.fixture set candidate=$1 where id=$2',[{**detail,'version':'d'*64},candidate])
     assert not rpc('assistance_finish',dict(p_kind='quality',p_id=candidate,p_version=version,p_run=uncertain,p_result=[]))
-    assert read()['result']==result and len(models)==21
-    return dict(source=packet['source'],content=packet['content'],result=result,prior=retained['result'])
+    assert read()['result']==result and len(models)==46
+    return dict(source=packet['source'],content=packet['content'],result=result,prior=retained['result'],partial=partial,onlyEvidence=only_evidence)
 
 
 if __name__=='__main__' and '--sql-fixture' in sys.argv:

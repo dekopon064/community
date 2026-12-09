@@ -285,7 +285,9 @@ export function CandidateQuality({id,version,saved,content,change,locked,retry}:
       <button type="button" className={secondaryButton} onClick={reload}>검수 결과 다시 확인</button>
       {retryNotice&&<p role="status">{retryNotice}</p>}
       {response?.result&&<>
-      {!response.result.length&&<p>이 버전에서 추가로 제안된 문구가 없습니다.</p>}
+      {!response.result.length&&<p>{response.pending||response.qualityFailure?'기존 결과 · 지적 없음':'점검 완료 · 지적 없음'}</p>}
+      {groups.length>0&&groups.every(([,group])=>group.kind==='evidence')&&
+        <p>적용 가능한 수정안 0건 · 원문 근거를 확인해 주세요.</p>}
       {(['fact','evidence','style'] as const).map(kind=>{
         const items=groups.filter(([,g])=>g.kind===kind);
         if(!items.length)return null;

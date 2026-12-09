@@ -8,7 +8,7 @@ import {useCandidateBatchWorker} from './PcWorkerPanel';
 
 type Row={lastRun?:string;retryAllowed?:boolean;retained?:boolean;id:string;title:string;sourceName:string;version:string;quality:'ready'|'complete'|'unknown'|'incomplete'|'unavailable';fact:boolean;manual:boolean;style:boolean};
 function token(row:Row){return row.version+":"+(row.lastRun??"");}
-function eligible(row:Row){return row.quality==="ready"||Boolean(row.retained&&row.retryAllowed&&row.lastRun);}
+function eligible(row:Row){return row.quality==="ready"||Boolean(row.retryAllowed&&row.lastRun);}
 type Step={recheck?:boolean;id:string;title:string;version:string;state:keyof typeof stepText};
 const stepText={waiting:'접수 대기',checking:'점검 중',completed:'점검 완료',failed:'점검 미완료',skipped:'상태 변경으로 건너뜀',unknown:'결과 확인 필요',unprocessed:'미처리'};
 const key='machimoa.candidate-quality.batch';
@@ -24,7 +24,7 @@ function summary(row:Row){
     const findings=[row.fact&&'사실 차이',row.manual&&'근거 확인 필요',row.style&&'표현 개선'].filter(Boolean);
     return findings.join(' · ')||'점검 완료 · 지적 없음';
   }
-  return {ready:'AI 점검 전',unknown:'점검 결과 확인 필요',incomplete:'점검 미완료',unavailable:'개별 상태 확인'}[row.quality];
+  return {ready:'AI 점검 전',unknown:'점검 결과 확인 필요',incomplete:'점검 실패',unavailable:'개별 상태 확인'}[row.quality];
 }
 function priority(row:Row){return row.fact?0:row.manual?1:row.style?2:3;}
 
@@ -65,6 +65,7 @@ export default function CandidateBatchList({children,revision,locked,open,curren
   },[run,activeRun,refresh]);
   const available=(rows??[]).filter(eligible);
   const ready=available.filter(r=>r.quality==='ready');
+  const failed=available.filter(r=>r.quality==='incomplete');
   const chosen=available.filter(r=>selected[r.id]===token(r));
   const initial=chosen.filter(r=>r.quality==='ready').length;
   const all=ready.length>0&&initial===ready.length;
@@ -101,10 +102,12 @@ export default function CandidateBatchList({children,revision,locked,open,curren
   return <div className="min-w-0 space-y-3">
     {error&&<p role="status">점검 대상 조회 실패 <button className="underline" onClick={reload}>다시 확인</button></p>}
     {rows===null?children:<>
-      <p>전체 {rows.length}건 중 AI 점검 전 <strong>{ready.length}건</strong> · 다시 점검 가능 {available.length-ready.length}건</p>
+      <p>전체 {rows.length}건 · <strong>점검 가능 {available.length}건</strong> · 상태 확인 필요 {rows.length-available.length}건</p>
+      <p className="text-sm">점검 전 {ready.length}건 · 점검 완료 {available.length-ready.length-failed.length}건 · 점검 실패 {failed.length}건</p>
       <label className="flex items-center gap-2"><input ref={master} type="checkbox" disabled={freeze||error||!ready.length} checked={all} onChange={toggleInitial}/>모든 페이지의 점검 전 후보 전체 선택</label>
       <div className="flex flex-wrap gap-3">
         <button type="button" className="underline" disabled={freeze||error||!available.length} onClick={()=>selectRows(available)}>점검 가능한 후보 전체 선택</button>
+        {failed.length>0&&<button type="button" className="underline" disabled={freeze||error} onClick={()=>selectRows(failed)}>실패한 {failed.length}건만 선택</button>}
         <button type="button" className="underline" disabled={freeze||!chosen.length} onClick={()=>selectRows([])}>선택 해제</button>
       </div>
       <p role="status" className="text-sm">모든 페이지 · 처음 점검 {initial}건 · 재점검 {chosen.length-initial}건</p>

@@ -65,7 +65,8 @@ class AssistanceTests(unittest.TestCase):
         reviewed=dict(field='contentJa',before=content['contentJa'],rule='participation_constraint',disposition='change',reviewOutcome='change')
         rows,model=self.findings(source,content,[],{'issues':[reviewed]})
         self.assertEqual(rows,[]);model.assert_not_called()
-        with self.assertRaises(ValueError):self.findings(source,content,[{**f,'quote':'없는 근거'}])
+        rows,_=self.findings(source,content,[{**f,'quote':'없는 근거'}])
+        self.assertEqual((rows[0]['kind'],rows[0]['quote'],rows[0]['after']),('evidence','',''))
 
     def test_same_line_uses_one_real_plan_request_with_both_edit_anchors(self):
         from test_ingest_ai_chatgpt_plan import streamed, verified_session
