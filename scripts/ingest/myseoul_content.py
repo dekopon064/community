@@ -173,11 +173,16 @@ def _schedule_display_line(line: str) -> str:
     return line
 
 
+def application_notices(f):
+    return list(dict.fromkeys(v for v in [*f.get('conditions', []), *f.get('session_evidence', [])]
+                              if re.match(r'^[^\w]*(?:신청|접수|모집)\s*(?:기간|일시|마감)\s*[:：]', v)))
+
+
 def schedule_lines(f: dict) -> list[str]:
     # Explicit structured sessions take precedence over the current description.
     if f.get('session_evidence'):
         return list(dict.fromkeys(_schedule_display_line(line) for line in f['session_evidence']
-                                 if not _schedule_heading_or_invitation(line)))
+                                 if not _schedule_heading_or_invitation(line) and line not in application_notices(f)))
     lines = []
     in_schedule = False
     previous_record = -2
@@ -595,7 +600,15 @@ def _promotional_condition_candidate(value: str) -> bool:
 
 
 def participation_constraints(f: dict) -> list[str]:
-    candidates = [v for v in f.get('conditions', []) if not _promotional_condition_candidate(v)]
+    candidates = [v for v in f.get('conditions', []) if not _promotional_condition_candidate(v)
+                  and v not in application_notices(f)]
+    if not f.get('age'):
+        # Only an explicit stand-alone lower bound including its birth-year qualification.
+        ages = {m[1] for m in re.finditer(
+            r'(?m)^[ \t•○*-]*((?:만\s*)?\d{1,2}세\s*이상\s*(?:관람가|참여\s*가능)\s*[(（][^()\n（）]{0,45}\d{4}년[^()\n（）]{0,45}[)）])[ \t.]*$',
+            f.get('description',''))}
+        if len(ages)==1 and next(iter(ages)) not in f.get('target',''):
+            candidates.extend(ages)
     # Typed reviewed fields retain their role even if their text resembles copy.
     values = [*candidates, *f.get('age', []), *f.get('companion', []),
               *f.get('language', []), f.get('residence', ''), f.get('qualification_note', '')]

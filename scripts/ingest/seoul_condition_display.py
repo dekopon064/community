@@ -38,6 +38,18 @@ def projected_conditions(facts):
             continue
         matches = [i for i, line in enumerate(lines) if key(line) == key(value)]
         text = plain(value)
+        # A detached predicate carries no eligibility role. Recover only a
+        # unique adjacent conditional clause from this revision.
+        if re.fullmatch(r'(?:제외|면제|허용|거절)\s*(?:해\s*드립|합|됩)니다[.!]?', text):
+            ending = re.escape(text.rstrip('.!'))
+            tails = [m[1] for line in lines if (m := re.fullmatch(
+                r'([^.!?。\n]{2,180})\s+' + ending + r'[.!]?', plain(line)))]
+            if len(matches)+len(tails) != 1:
+                continue
+            prefix = tails[0].strip() if tails else plain(lines[matches[0]-1]) if matches[0] else ''
+            if not re.search(r'(?:시면|경우|때에는|신청하면)$', prefix) or re.search(r'https?://|\||[<>]',prefix):
+                continue
+            text = prefix + ' ' + text
         if len(matches) == 1:
             index = matches[0]
             if _HEADING.fullmatch(text) and index + 1 < len(lines) and lines[index + 1].strip():
@@ -71,6 +83,11 @@ def additional_role(text):
     role = layout_role(text)
     if role:
         return role
+    if re.search(r'촬영.*(?:제외|거부|원하지)|(?:재료|재료비품).*(?:반출|소장)', text):
+        return 'activity'
+    if (re.match(r'^(?:신청|예약|접수|체험비|수강료)[^,.\n]{0,50}(?:입금|납부)',text)
+            and not re.search(r'불가|제한|자격|대상자|가능자|보호자|동반|거주|국적|학년|\d+\s*세', text)):
+        return 'booking'
     if re.match(r'교육\s*신청\s*가능\s*(?:요일|시간)\s*[:：]', text):
         return 'schedule'
     if re.match(r'교육희망일에\s*신청인원', text):

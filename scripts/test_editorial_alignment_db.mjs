@@ -34,6 +34,11 @@ try {
  for(const name of ['20261202115533_review_assistance.sql','20261208015328_ai_batch_quality_recovery.sql','20261208040628_schedule_excerpt_quality_reconciliation.sql','20261209000001_manual_candidate_quality.sql','20261209000003_candidate_quality_batch.sql','20261209000004_candidate_editorial_evidence.sql','20261209062613_manual_candidate_rechecks.sql']){
    await db.exec(await migration(name));
  }
+ await db.exec(await migration('20261209094743_editorial_venue_evidence.sql'));
+ const project=async place=>(await db.query('select machimoa_review.editorial_evidence($1) as e',
+   [{source:{normalized_payload:{provider_fields:{SVCID:'fixture',PLACENM:place}}}}])).rows[0].e.officialFields;
+ assert.deepEqual(await project('석촌호수 아뜰리에'),[{origin:'structured',field:'venue',value:'석촌호수 아뜰리에'}]);
+ assert.deepEqual(await project('문의처: 인터넷 홈페이지'),[]);
  const child=spawn('python',['-B','scripts/test_editorial_alignment.py','--sql-fixture'],{stdio:['pipe','pipe','inherit'],env:{...process.env,PYTHONUTF8:'1'}});
  const exit=once(child,'exit'); let receipt;
  for await(const line of createInterface({input:child.stdout})){
@@ -51,6 +56,19 @@ try {
    }catch(error){child.stdin.write(JSON.stringify({error:error.message})+'\n');}
  }
  assert.equal((await exit)[0],0);
+ // Simulate an older archived packet. Neither changing the live fixture nor
+ // checking a different revision may override the captured location.
+ await db.exec(`begin;
+   update machimoa_review.seoul_ai_no_retry_attempts set
+     input_context='{"source":"seoul_reservation","editorialEvidence":{"officialFields":[{"field":"fee","value":"무료","origin":"structured"}]}}',
+     input_snapshot='{"source":{"normalized_payload":{"provider_fields":{"SVCID":"archived","PLACENM":"보존된 공연장"}}}}';
+   update public.source_fixture set snapshot='{"source":{"normalized_payload":{"provider_fields":{"SVCID":"new","PLACENM":"다른 장소"}}}}';`);
+ const old=(await db.query(`select machimoa_review.candidate_quality_context(c.candidate_id,a.revision_hash) as value,
+    machimoa_review.candidate_quality_context(c.candidate_id,'wrong-version') as stale
+    from machimoa_review.review_classification_candidates c join machimoa_review.seoul_ai_no_retry_attempts a using(job_id,claimed_at) limit 1`)).rows[0];
+ assert.equal(old.stale,null);
+ assert.deepEqual(old.value.editorialEvidence.officialFields.map(f=>f.value),['무료','보존된 공연장']);
+ await db.exec('rollback');
  assert.equal(receipt.result.length,2);
  assert.equal(receipt.prior.length,15);
  assert.equal(receipt.partial.length,6);

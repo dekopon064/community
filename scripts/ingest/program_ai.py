@@ -212,7 +212,8 @@ def process_seoul_program_job(adapter: ProgramAIAdapter, *, source_item_id: str,
         # This block is deterministic current-facts content, not AI-invented facts.
         from ingest.seoul_content import assemble_seoul_body, validate_public_body
         from ingest.translation_validation import validate_translation_fidelity
-        content_ko = assemble_seoul_body(content_ko, c['facts'], review=review)
+        from ingest.editorial_evidence import supplement_reservation_venue
+        content_ko = supplement_reservation_venue(assemble_seoul_body(content_ko, c['facts'], review=review), c)
         stage = 'translation'
         if manual_quality:
             from ingest.program_candidate_review import private_translation

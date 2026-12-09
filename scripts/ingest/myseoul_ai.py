@@ -166,6 +166,10 @@ def fact_sections(f: dict) -> dict[str, str]:
     labels = {"tuition": "수강료", "admission": "입장료", "materials": "재료비", "extra_fee": "기타 비용"}
     fees = "; ".join(labels[fee["component"]] + ": " + ", ".join(fee["evidence"]) for fee in f["fees"])
     period = "신청기간: " + period_text(f, "application") + "\n진행기간: " + period_text(f, "operation")
+    from ingest.myseoul_content import application_notices
+    for notice in application_notices(f):
+        if notice not in period:
+            period += '\n' + notice
     sessions = schedule_lines(f)
     if sessions:
         period += "\n\n" + schedule_block(sessions)
@@ -246,6 +250,11 @@ def generate_myseoul_output(c: dict[str, Any], *, summarize_ko: Callable, transl
                          (i + 1 < len(lines) and lines[i + 1][:1].isspace()) or
                          re.sub(r'^[-*]?\s*(?:참가 조건:\s*)?', '', inline_text(line)).strip() not in conditions)
         for value in conditions:
+            # A complete standalone assertion in prose is already visible.
+            # Do not match a fragment inside a qualified or negated sentence.
+            if re.search(r'(?:^|(?<=[.!?])\s+)' + re.escape(value) + r'(?:입니다)?[.!?](?=\s|$)',
+                         inline_text(main), re.M):
+                continue
             if value == f['target'] or (re.fullmatch(r'(?:만\s*)?\d+\s*세\s*(?:이상|이하)', value)
                     and re.fullmatch(re.escape(value) + r'\s+(?:성인\s*)?(?:외국인\s*)?주민', f['target'])):
                 continue

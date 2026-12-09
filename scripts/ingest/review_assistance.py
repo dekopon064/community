@@ -17,6 +17,8 @@ field는 해당 언어와 필드, section은 구역명, before는 현재 필드�
 누락은 고칠 문장에 연결한다. quote는 보존 원문 또는 확정 사실값의 짧은 연속 인용이다. 표현 개선만 제안하고 원문 인용이 필요 없으면 quote를 비운다.
 reason은 운영자가 읽을 한국어 설명, after는 적용 가능한 해당 언어의 교체문 또는 빈 문자열이다.
 인원·기한·예외를 임의 변경하지 않는다. 문제 없는 후보는 빈 rows만 반환한다.
+점검 대상은 시스템 보충까지 끝난 완성본이다. 별도로 다시 표시될 행을 가정하지 않는다. 중복 지적은 같은 언어의 서로 다른 두 위치에서 대상·역할·단위·조건까지 같은 완전한 정보가 반복될 때만 wording으로 한다. 유일한 확정값을 제거하거나 의무를 권고로 완화하지 않는다.
+방문·신청을 바꾸는 기한, 필수 준비물, 취소·중단 조건 등만 중요 누락으로 본다. 목적지 접근에 필수인 경우 외에는 상세 교통 경로, 전시물 조작법, 홍보 문구, 개별 부가 프로그램, 일반 사이트 안내를 복원하지 않는다. 근거가 상충하면 source_check로 남긴다.
 최종 한국어 전체(fullContext와 시스템 추가 행 포함)를 원문·확정값과 비교하고, 일본어는 최종 한국어와 대조한다. sourceEvidence와 생성 당시의 귀속·생략 결정을 따른다.
 basis는 현재 문장이 특정 시각을 잘못된 요일 열에 귀속했다는 지적이면 weekday_assignment, 그 외에는 source이다. weekday_assignment의 before는 해당 요일과 시각을 담은 정확한 구절이다. 단순 누락은 source를 쓴다.
 같은 활동·조건·원인의 한 사안에는 동일한 영숫자 issueKey와 원문 인용을 사용한다. 다른 조건은 별개다.
@@ -156,6 +158,17 @@ def translation_findings(content, context):
             finding['assessment']='fact'
         if finding.get('patch') and any(f.get('patch') == finding['patch'] for f in findings):
             return
+        # The inventory and item validators can report the same anchored clock.
+        if detail.get('rule') == 'dated_schedule_clock' and finding.get('anchor'):
+            def same_clock(f):
+                d = f['detail']
+                return (f.get('anchor') == finding['anchor']
+                        and all(d.get(k) == detail.get(k) for k in ('rule','reason','expected','actual',
+                                'koCandidateQuotes','jaCandidateQuotes','koExcerpt','jaExcerpt'))
+                        and set(d.get('location',{})) & {'item','line'} != set(detail.get('location',{})) & {'item','line'}
+                        and not any(k in d.get('location',{}) for k in ('table','row','column')))
+            if any(same_clock(f) for f in findings):
+                return
         if finding not in findings and len(findings) < 32:
             findings.append(finding)
 
@@ -218,6 +231,67 @@ def _verified_location(text, before):
     return before if start >= 0 and text.find(before, start+1) < 0 else ''
 
 
+_PROTECTED_ROW = re.compile(
+    r'신청\s*기간|접수\s*기간|진행\s*기간|운영\s*기간|개최\s*기간|정원|모집\s*인원|예약\s*인원|'
+    r'申(?:し)?込(?:み)?期間|受付期間|実施期間|開催期間|運営期間|定員|募集人数|予約人数|'
+    r'(?:회(?:차)?당|各回|1회|1回).{0,18}\d+\s*(?:명|人|名)')
+_DUPLICATE = re.compile(r'중복|반복|별도\s*(?:행|표시)|두\s*번|삭제|제거')
+_OBLIGATIONS = (r'필수|의무|해야\s*(?:합니다|한다)|必須|必要|必ず|義務',
+                r'금지|불가|할 수 없|禁止|不可|できません',
+                r'오프라인|현장\s*진행|対面|現地開催|オフライン', r'무료|無料', r'이상|以上', r'이하|以下',
+                r'대여|貸出|レンタル', r'포함|含む|含ま', r'환불|返金', r'보증금|保証金',
+                r'보호자|保護者', r'동반|同伴', r'선착순|先着', r'집결|集合')
+
+
+def _duplicate_advice(row, body):
+    """Suppress unsupported deletion claims, not corrections to a value."""
+    if not _PROTECTED_ROW.search(row['before']) or not _DUPLICATE.search(row['reason']):
+        return False
+    if row['kind'] != 'style' and row['after'] and not re.search(r'중복|반복', row['reason']):
+        return False
+    def signatures(text):
+        for line in re.split(r'\n|(?<=[.。])\s+',text):
+            cleaned = re.sub(r'[\s*]', '', line.strip().removeprefix('- ')).rstrip('.。')
+            if _PROTECTED_ROW.search(cleaned):
+                yield re.sub(r'^(?:정원|모집인원|定員|募集人数)[:：]?(\d+)(?:명|名)$', r'capacity:\1', cleaned)
+    lines = list(signatures(body))
+    protected = list(signatures(row['before']))
+    if not protected or any(lines.count(line) < 2 for line in protected):
+        return True
+    # A verified repetition is stylistic. Do not guess which copy to remove.
+    row.update(kind='style',after='')
+    if 'comparison' in row:
+        row.update(comparison='wording',operation='manual')
+    return False
+
+
+def _unsafe_edit(before, after):
+    if not after:
+        return False
+    if re.search(r'필수|의무|必須|必要',before) and re.search(r'선택|아닙|아님|않|任意|不要|ありません',after):
+        return True
+    if re.search(r'포함|含む|含ま',before) and re.search(r'미포함|불포함|포함하지|含まれない|含まれません',after):
+        return True
+    if before in after:
+        return False
+    if any(re.search(role,before) and not re.search(role,after) for role in _OBLIGATIONS):
+        return True
+    if re.search(r'https?://',before) and re.search(r'신청|예약|申込|予約',before) and not re.search(r'신청|예약|申込|予約',after):
+        return True
+    if _PROTECTED_ROW.search(before):
+        if not _PROTECTED_ROW.search(after):
+            return True
+        if any(re.search(r, before) and not re.search(r,after) for r in
+               (r'회(?:차)?당|각\s*회|各回',r'1회|1回',r'신청|접수|申込|受付',r'진행|개최|실시|開催|実施')):
+            return True
+    # Rewrites losing a numeric fact need manual review; additions preserve
+    # the original via insert_after. Ignore zero padding in clock formatting.
+    from collections import Counter
+    def numbers(text):
+        return Counter(map(int,re.findall(r'\d+',re.sub(r'(?<=\d),(?=\d{3}(?!\d))', '', text))))
+    return bool(numbers(before)-numbers(after))
+
+
 def quality_rows(model, source, facts, content, previous, *, editorial_rules=None):
     checked = reviewed_excerpts(content, previous)
     def unchecked_text(field, text):
@@ -269,9 +343,18 @@ def quality_rows(model, source, facts, content, previous, *, editorial_rules=Non
         if field not in content or row['kind'] not in ('fact','style','evidence') or not row['reason'].strip() or not row['section'].strip():
             raise QualityInputError('invalid_review')
         permitted = evidence + ([content.get('contentKo',''),content.get('titleKo','')] if comparison=='translation_change' else [])
+        if before and before in content[field] and _duplicate_advice(row,content[field]):
+            continue
         matched = _source_quote(quote, permitted)
         location = _verified_location(content[field], before)
         missing_quote = not matched and (row['kind']=='fact' or bool(quote.strip()))
+        if (not location and not missing_quote and row['kind']=='style' and before
+                and content[field].count(before)>1 and _PROTECTED_ROW.search(before)
+                and _DUPLICATE.search(row['reason'])):
+            verified.append(dict(field=field, section=row['section'], before='', quote=matched,
+                                 kind='style', comparison='wording', operation='manual',
+                                 after='', reason='동일한 조건이 반복됩니다. 필요한 위치에 한 번만 남겨 주세요.'))
+            continue
         if missing_quote or not location:
             # Isolate one ungrounded suggestion. Do not persist the model's
             # unsupported claim, replacement, excerpt or cross-language grouping.
@@ -320,6 +403,9 @@ def quality_rows(model, source, facts, content, previous, *, editorial_rules=Non
                 row['after']=''
         elif comparison=='summary_omission':
             row['after']=''
+        if _unsafe_edit(before,row['after']):
+            row['after']=''
+            row['reason']='기존 조건이나 수치가 달라질 수 있어 해당 문장을 직접 확인해 주세요.'
         if row['after'] and (re.findall(r'https?://[^\s)]+',before)!=re.findall(r'https?://[^\s)]+',row['after']) or before==row['after']):
             row['after']=''
     return sorted(verified,key=lambda row:('fact','evidence','style').index(row['kind']))

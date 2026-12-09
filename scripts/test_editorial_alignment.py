@@ -229,7 +229,7 @@ class EditorialTests(unittest.TestCase):
         from test_ingest_ai_openai import response
         from ingest.chatgpt_plan_protocol import PROGRAM_PLAN_MODEL
         from ingest.ai_claude import BODY_FORMAT_RULES,TRANSLATION_TERMINOLOGY,MYSEOUL_FEE_RULES,SEOUL_SCHEDULE_DISPLAY_RULES
-        for src,scope in [('seoul_reservation',SEOUL_SCHEDULE_DISPLAY_RULES),('myseoul_program',MYSEOUL_FEE_RULES),('seoul_culture_portal','confirmedFestivalSchedule')]:
+        for src,scope in [('seoul_reservation','회당 정원과 예약 한도'),('myseoul_program','환불 보증금'),('seoul_culture_portal','confirmedFestivalSchedule')]:
             client=streamed([response('{"rows":[]}')],model=PROGRAM_PLAN_MODEL)
             model=ChatGPTPlanAdapter(session=verified_session(PROGRAM_PLAN_MODEL),client=client)
             self.addCleanup(model.close)
@@ -237,6 +237,8 @@ class EditorialTests(unittest.TestCase):
             self.assertEqual(quality_rows(lambda:model,QUOTE,{'sourceName':src},content,{}),[])
             request,=client.calls
             self.assertIn(scope,request['instructions'])
+            self.assertNotIn(SEOUL_SCHEDULE_DISPLAY_RULES,request['instructions'])
+            self.assertNotIn(MYSEOUL_FEE_RULES,request['instructions'])
             self.assertIn(BODY_FORMAT_RULES,summary_system_prompt('{}'))
             self.assertIn(BODY_FORMAT_RULES,request['instructions'])
             self.assertIn(TRANSLATION_TERMINOLOGY,translation_system_prompt())
@@ -249,6 +251,12 @@ def worker_fixture(sql):
         return sql('select public.'+name+'('+','.join(key+'=> $'+str(n) for n,key in enumerate(args,1))+')',list(args.values()))
 
     packet=group_packet()
+    unique='신청기간: 2026-10-01 ~ 2026-10-12'
+    packet['content']['contentKo']+='\n'+unique
+    packet['content']['contentJa']+='\n申請期間: 2026-10-01 ～ 2026-10-12'
+    packet['source']+='\n'+unique
+    bad_delete=dict(result_row('contentKo',unique,'',unique,key='delete_period',comparison='summary_change',
+                               operation='replace'),reason='시스템이 보충하는 중복 행이므로 삭제합니다.')
     models=[]
     candidate,job,run=map(str,(uuid4(),uuid4(),uuid4()))
     version='f'*64
@@ -276,7 +284,7 @@ def worker_fixture(sql):
         assert data['facts']['sourceEvidence']==source_evidence(generation)
         assert data['fullContext']==packet['content'] and data['archivedEditorialRules']==policy
         models.append(stage)
-        return {'rows':packet['fixes']}
+        return {'rows':[*packet['fixes'],bad_delete]}
 
     worker=ExistingWorkers('fixture')
     worker._program_db=lambda:ProgramAIAdapter(rpc)

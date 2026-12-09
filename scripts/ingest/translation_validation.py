@@ -23,7 +23,7 @@ _HEADERS = {
     "주요 내용": "主な内容", "신청 방법": "申請方法",
 }
 _NUMBER = r"\d[\d,]*(?:\.\d+)?"
-_QUANTITY_UNITS = {False: r"명|인(?!당|분|가구|치|승)|세|회|가족", True: r"名|人(?!分)|歳|回|家族"}
+_QUANTITY_UNITS = {False: r"명|인(?!당|분|가구|치|승)|세(?!기)|회|가족", True: r"名|人(?!分)|歳|回|家族"}
 _URL = re.compile(r"https?://[^\s<>\"'）)\]。、「」]+")
 # Only explicit labeled entries are checked by role. Synonymous Japanese labels
 # are accepted; unlabeled prose is not interpreted as a new eligibility policy.
@@ -57,7 +57,7 @@ def _amounts(text: str, *, japanese: bool) -> Counter:
 
 _PER_SESSION = {
     False: re.compile(r'(?<![\d제])(?:(?P<count>\d+)\s*)?회(?:차)?\s*(?:당|마다)|'
-                      r'(?:매|각)\s*회(?:차)?(?![가-힣])'),
+                      r'(?:매|각)\s*회(?:차)?(?![가-힣])|(?<![\d제총])1회(?=\s*\d+(?:\.\d+)?\s*(?:시간|분))'),
     # "1回180分間" is an explicit per-session duration, not a total count.
     # Require a denominator plus a duration unit; exclude 全/計/第 prefixes.
     True: re.compile(r'(?<![\d全計第一二三四五六七八九十百千万])(?:(?P<count>\d+|一)\s*)?回\s*(?:につき|当たり|あたり|ごと(?:に)?|'
@@ -78,6 +78,8 @@ def _per_person(text: str, *, japanese: bool) -> Counter:
 def _session_markers(text: str, *, japanese: bool):
     for match in _PER_SESSION[japanese].finditer(text):
         # Total/ordinal prefixes may be separated by whitespace in source text.
+        if not japanese and match[0]=='1회' and re.search(r'(?:총|제)\s*$', text[:match.start()]):
+            continue
         if japanese and re.search(r'(?:全|計|第)\s*$', text[:match.start()]):
             continue
         yield match
@@ -218,11 +220,13 @@ _DAY_LIST = _DAY_WORD + r"(?:\s*[,·・、]\s*" + _DAY_WORD + r")*"
 _CLOCK_FORM = r"(?:\d{1,2}:\d{2}(?!:\d|\d)|\d{1,2}[시時](?!간|間)(?: *\d{1,2}[분分])?)"
 _INTERVAL = (rf"(?P<opening>{_CLOCK_FORM}) *[~〜～–—-] *"
              rf"(?P<tomorrow>다음 *날|익일|翌日)? *(?P<closing>{_CLOCK_FORM})")
+_DAY_SPAN = rf"{_DAY_WORD}\s*[~〜～–—-]\s*{_DAY_WORD}"
+_WEEKLY_DAYS = rf"(?:{_DAY_SPAN}|{_DAY_LIST})"
 _WEEKLY_RANGE = re.compile(
-    rf"(?:(?:(?<!\w)|(?<=毎週)|(?=[月火水木金土日]曜))(?P<prefix>{_DAY_LIST})"
+    rf"(?:(?:(?<!\w)|(?<=毎週)|(?<=は)|(?<=の)|(?=[月火水木金土日]曜))(?P<prefix>{_WEEKLY_DAYS})"
     r" *(?:에는|은|は|の)? *[:：]? *)?"
     r"(?<!\d)(?<!\d:)" + _INTERVAL +
-    rf"(?(prefix)| *[（(] *(?P<suffix>{_DAY_LIST}) *[)）])")
+    rf"(?(prefix)| *[（(] *(?P<suffix>{_WEEKLY_DAYS}) *[)）])")
 
 
 _PLAIN_RANGE = re.compile(r"(?<![\d:])" + _INTERVAL)
@@ -253,6 +257,9 @@ def _clock_pair(value):
 
 def _weekday_mask(days):
     mask = 0
+    if re.fullmatch(_DAY_SPAN, days):
+        start, end = [(_DAYS if v[0] in _DAYS else _JA_DAYS).index(v[0]) for v in re.findall(_DAY_WORD, days)]
+        return sum(1 << ((start+i) % 7) for i in range((end-start) % 7 + 1))
     for day in re.findall(_DAY_WORD, days):
         alphabet = _DAYS if day[0] in _DAYS else _JA_DAYS
         mask |= 1 << alphabet.index(day[0])
@@ -427,7 +434,7 @@ def _ambiguous_schedule(ko, ja):
     return error
 
 
-def _compare_operating_schedule(ko, ja):
+def _compare_operating_schedule(ko, ja, *, standalone=False):
     """Consume only a proven pair of complete operating schedules."""
     left_name, left = _split_schedule(ko)
     right_name, right = _split_schedule(ja)
@@ -437,7 +444,8 @@ def _compare_operating_schedule(ko, ja):
                     m['suffix'] and (m['base'] or m['days']) for m in _CLAUSE.finditer(text))):
                 raise _ambiguous_schedule(ko, ja)
         return False
-    if not (_has_schedule_owner(left_name) or _has_schedule_owner(right_name)) and not any(len(side) > 1 or any(v[0][2] is None for v in side.values())
+    single = standalone and left_name is right_name is None and left.keys() == right.keys() == {0}
+    if not single and not (_has_schedule_owner(left_name) or _has_schedule_owner(right_name)) and not any(len(side) > 1 or any(v[0][2] is None for v in side.values())
                                                   for side in (left, right)):
         return False
     label = _scope_label(left_name or '')
@@ -490,6 +498,7 @@ def _compare_operating_schedule(ko, ja):
 
 _SCOPE_HEADINGS = (
     (r'일정 안내', r'日程案内'),
+    (r'전체\s*행사\s*시간', r'イベント全体の開催時間'),
     _OPERATING_HEADINGS,
     (r'공연\s*시간', r'公演時間'),
     (r'전시\s*시간', r'展示時間'),
@@ -563,7 +572,7 @@ def _schedule_inventory_view(korean, japanese):
             if bullet and b.startswith(bullet[0]):
                 a, b = a[bullet.end():], b[bullet.end():]
             with validation_location(line=index+1):
-                if _compare_operating_schedule(a, b):
+                if _compare_operating_schedule(a, b, standalone=not bullet and len(src)==1):
                     dst[col] = src[col]
                 elif len(src)==1:
                     # Unstructured prose has no list/cell check. A changed

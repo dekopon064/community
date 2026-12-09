@@ -55,7 +55,8 @@ const qualityPreview=patchPreview||process.argv.includes('--quality-preview');
 const partialPreview=process.argv.includes('--partial-preview');
 const recheckPreview=partialPreview||process.argv.includes('--recheck-preview');
 const editorialPreview=recheckPreview||process.argv.includes('--editorial-preview');
-const origin=partialPreview?'http://127.0.0.1:4563':recheckPreview?'http://127.0.0.1:4559':editorialPreview?'http://127.0.0.1:4556':batchPreview?'http://127.0.0.1:4551':patchPreview?'http://127.0.0.1:4541':qualityPreview?'http://127.0.0.1:4539':retryPreview?'http://127.0.0.1:4526':schedulePreview?'http://127.0.0.1:4512':'http://127.0.0.1:4432';
+const previewPort=Number(process.env.EDITORIAL_PREVIEW_PORT||4563);
+const origin=partialPreview?`http://127.0.0.1:${previewPort}`:recheckPreview?'http://127.0.0.1:4559':editorialPreview?'http://127.0.0.1:4556':batchPreview?'http://127.0.0.1:4551':patchPreview?'http://127.0.0.1:4541':qualityPreview?'http://127.0.0.1:4539':retryPreview?'http://127.0.0.1:4526':schedulePreview?'http://127.0.0.1:4512':'http://127.0.0.1:4432';
 async function respond(u,method,body){
  const url=new URL(u,origin),p=url.pathname;
  const req=new Request(url,{method,headers:{origin,'Content-Type':'application/json'},...(method==='POST'?{body}:{})});

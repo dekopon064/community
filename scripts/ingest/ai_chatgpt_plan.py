@@ -234,6 +234,11 @@ class ChatGPTPlanAdapter:
             from ingest.ai_claude import quality_editorial_rules
             data=dict(data)
             rules=data.pop('archivedEditorialRules',None) or quality_editorial_rules(data.get('facts',{}).get('sourceName'))
+            # Older editions combined drafting and checking instructions.
+            from ingest.ai_claude import SEOUL_SCHEDULE_DISPLAY_RULES, MYSEOUL_FEE_RULES
+            for drafting in (SEOUL_SCHEDULE_DISPLAY_RULES, MYSEOUL_FEE_RULES):
+                rules = rules.replace(drafting.strip(), '')
+            rules = rules.replace('The worker adds current reviewed fact rows. ', '')
             instructions += '\n기존 본문의 편집 기준을 근거로 검수하되 결과는 지정된 검수 스키마로만 반환한다.\n' + rules
         self._reset_job()
         return self._create(stage, json.dumps(data,ensure_ascii=False), instructions)

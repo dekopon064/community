@@ -54,9 +54,12 @@ TRANSLATION_SCHEMA = _load_json("claude_schemas/translation.schema.json")
 
 def quality_editorial_rules(source):
     from ingest.editorial_evidence import FESTIVAL_SCHEDULE_RULES
-    scoped = {'seoul_culture_portal':FESTIVAL_SCHEDULE_RULES, 'seoul_reservation':SEOUL_SCHEDULE_DISPLAY_RULES,
-              'myseoul_program':MYSEOUL_FEE_RULES}
-    return '\n'.join((BODY_FORMAT_RULES,scoped.get(source,''),TRANSLATION_TERMINOLOGY,glossary_prompt_block()))
+    scoped = {
+        'seoul_culture_portal': FESTIVAL_SCHEDULE_RULES,
+        'seoul_reservation': '시설 관람 시간과 해설 회차, 회당 정원과 예약 한도는 각각 비교한다. 공통 사이트 안내는 필수 절차일 때만 요구한다.',
+        'myseoul_program': '수강료, 재료비, 환불 보증금은 개별 비교한다. 거주 조건과 수업 장소를 구분한다.',
+    }
+    return '\n'.join((BODY_FORMAT_RULES, scoped.get(source,''), TRANSLATION_TERMINOLOGY, glossary_prompt_block()))
 
 
 def editorial_finish_args(context, manual_quality):

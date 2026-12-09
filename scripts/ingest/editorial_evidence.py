@@ -47,6 +47,35 @@ def source_evidence(context):
                 incomplete=bool(captured.get('incomplete') or len(structured)+len(text_rows)!=len(tables)))
 
 
+def supplement_reservation_venue(body, context):
+    """Use the booking facility only as a fallback, never override an operator's location."""
+    from ingest.myseoul_content import merge_reviewed_sections
+    from ingest.body_markdown import format_reviewed_block
+    from ingest.seoul_evidence import variable_venue, matching_place, activity_locations
+    native = (context.get('nativeConfirmedFacts') or {}).get('programFacts') or context['facts']
+    mode = context['facts'].get('delivery') or native.get('delivery_mode')
+    if mode != 'offline' or native.get('activity_evidence') or native.get('meeting_evidence'):
+        return body
+    filters = context.get('filters') or (context.get('filterContext') or {}).get('data', {})
+    places = ((filters.get('location') or {}).get('value') or {}).get('venues',[])
+    if len(places)>1 or any(v.get('facility') or v.get('address') for v in places):
+        return body
+    description = native.get('description') or ''
+    if variable_venue(description) or activity_locations(description):
+        return body
+    if re.search(r'(?:장소|집결|교육장|공연장|행사장|모이는 곳)\s*[:：]', body + '\n' + native.get('description','')):
+        return body
+    values = {e['value'].strip() for e in source_evidence(context)['officialFields']
+              if isinstance(e,dict) and e.get('field')=='venue' and e.get('origin') in ('header','structured') and isinstance(e.get('value'),str)}
+    if len(values)!=1:
+        return body
+    value = values.pop()
+    if (not matching_place(value,(value,)) or variable_venue(value) or len(value)>150 or re.search(r'[\r\n<>\[\]|*]|https?://|문의|주최|거주|온라인|미정|별도\s*안내|추후|홈페이지',value)
+            or value in body or value in context.get('title','')):
+        return body
+    return merge_reviewed_sections(body, {'[주요 내용]':format_reviewed_block('장소: '+value)})
+
+
 def official_visitor_rows(context):
     """Only labelled, unambiguous values; exclude contacts, posters and prose."""
     from ingest.body_markdown import format_reviewed_block

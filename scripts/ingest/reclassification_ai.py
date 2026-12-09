@@ -487,8 +487,13 @@ def protected_sections(c:dict)->dict[str,str]:
                 if isinstance(text,str) and text.strip() and not any(text in row for row in sections[header]):
                     sections[header].append(format_reviewed_block(label+': '+text))
     if native.get('schema_version')=='myseoul-program-facts-v1-local':
-        from ingest.myseoul_content import participation_constraints
+        from ingest.myseoul_content import participation_constraints, application_notices
         from ingest.body_markdown import format_reviewed_block
+        for notice in application_notices(native):
+            for group in sections.values():
+                group[:] = [line for line in group if _public_fact_row(line) not in
+                            (('참가 조건',notice),('진행 일정',notice)) and line.strip().removeprefix('- ') != notice]
+            sections['[일정 안내]'].append(format_reviewed_block(notice))
         if native.get('target'):sections['[대상]'].insert(0,native['target'])
         constraints=participation_constraints(native)
         represented=[v for v in native.get('conditions',[]) if v in constraints]
@@ -618,7 +623,8 @@ def process_reclassified_job(adapter:ProgramAIAdapter,*,source_item_id:str,revis
             content=re.sub(r'(?ms)(^\s*\[주요 내용\][ \t]*)(.*?)(?=^\s*(?:'+boundary+r')|\Z)',
                 lambda match:match[1]+'\n'+main+'\n',content,count=1)
         if native.get('schema_version')=='program-scope-v1-local':
-            content=assemble_reclassified_seoul(content,c,review=review)
+            from ingest.editorial_evidence import supplement_reservation_venue
+            content=supplement_reservation_venue(assemble_reclassified_seoul(content,c,review=review),c)
         else:
             content=merge_visitor_information(content,c)
         if native.get('schema_version')=='myseoul-program-facts-v1-local':
