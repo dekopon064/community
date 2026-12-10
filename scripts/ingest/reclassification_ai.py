@@ -594,6 +594,8 @@ def process_reclassified_job(adapter:ProgramAIAdapter,*,source_item_id:str,revis
     capture_token = current_output.set(draft if no_retry else None)
     stage='summary'
     try:
+        from ingest.seoul_public_projection import public_generation_context
+        c = public_generation_context(c)
         content,status,model=summarize_ko(classification_input(c),c['sourceUrl'],title=c['title'])
         if status!='success' or not isinstance(content,str):raise ValidationError('summary_result', 'missing_or_invalid')
         draft.update(ko=content, model=model)

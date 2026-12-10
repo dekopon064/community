@@ -58,6 +58,12 @@ def _venue_lines(text: str, *, exclude_directions: bool = False) -> list[str]:
     return lines
 
 
+def venue_heading(value: str) -> bool:
+    """A decorative section label alone identifies no physical location."""
+    words = re.sub(r'[^\w가-힣]+', ' ', value).strip()
+    return not words or bool(re.fullmatch(r'(?:(?:상세|세부|이용|장소|위치|시설|행사|프로그램)\s*)?(?:안내|정보|사항)|장소|위치', words))
+
+
 def label_values(text: str, labels) -> tuple[str, ...]:
     values = []
     venue_role = any(label.replace(' ', '') in VENUE_LABELS for label in labels)
@@ -74,18 +80,21 @@ def label_values(text: str, labels) -> tuple[str, ...]:
         value = matched[1]
         if venue_role and matched[0] == '위치' and not activity_text(text):
             continue
+        if venue_role and value and venue_heading(value):
+            value = ''
         if not value and i + 1 < len(lines):
             following = _clean(lines[i + 1]).lstrip(':： ')
             # Do not associate a flattened table's next row with its last header.
             header_neighbors = any(_COLUMN.fullmatch(_clean(s)) for s in lines[max(0, i-2):i])
             if header_neighbors or label_match(following, VENUE_LABELS + ACTIVITY_LABELS):
                 continue
-            if venue_role and not _VENUE.search(following):
+            if venue_role and (not _VENUE.search(following) or label_match(following, _CONTEXT_LABELS)
+                               or re.search(r'문의|주최|운영기관|거주지|연락처', following)):
                 continue
             value = following
         if value and not _UNCLEAR.search(value) and '|' not in value:
             if venue_role:
-                if re.search(r'오시는\s*길|하차|집결|정류장|기관\s*주소', value) or _VENUE_UNCERTAIN.search(value):
+                if re.search(r'오시는\s*길|하차|집결|정류장|기관\s*주소|문의처|주최기관|거주지', value) or _VENUE_UNCERTAIN.search(value):
                     continue
                 if '출구' in value and not re.search(r'(?:야외|현장|체험)\s*(?:현장\s*|체험\s*)?부스', value):
                     continue
@@ -121,7 +130,7 @@ def activity_locations(text: str, tables=()) -> tuple[str, ...]:
             value = row[indexes[0]].get('text', '').strip()
             if value and not _UNCLEAR.search(value) and not _VENUE_UNCERTAIN.search(value) and not re.search(r'집결|오시는\s*길|정류장|기관\s*주소', value):
                 values.append(value)
-    return tuple(dict.fromkeys(values))
+    return tuple(dict.fromkeys(v for v in values if not venue_heading(v)))
 
 
 def matching_place(place: str, locations) -> bool:

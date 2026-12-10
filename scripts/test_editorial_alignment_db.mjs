@@ -35,6 +35,26 @@ try {
    await db.exec(await migration(name));
  }
  await db.exec(await migration('20261209094743_editorial_venue_evidence.sql'));
+ await db.exec('create table if not exists machimoa_review.admin_review_events(source_item_id uuid, revision_hash text, changed_fields text[])');
+ await db.exec(await migration('20261210153703_reservation_operation_date_provenance.sql'));
+ // Only a new Seoul claim may receive the matching revision's unrevised dates.
+ await db.exec('begin');
+ const id='00000000-0000-4000-8000-000000000001', rev='d'.repeat(64);
+ const dates={SVCOPNBGNDT:{raw:'2099-12-19',value:'2099-12-19',status:'ok',precision:'day'},
+   SVCOPNENDDT:{raw:'2099-12-19 00:00:00',value:'2099-12-19T00:00:00+09:00',status:'ok',precision:'second'}};
+ const snapshot={job:{revision_hash:rev},source:{id,revision_hash:rev,normalized_payload:{dates}},filterClaim:{}};
+ const periods=async s=>(await db.query('select machimoa_review.reservation_source_operation_periods($1) as p',[s])).rows[0].p;
+ assert.deepEqual(await periods(snapshot),dates);
+ assert.deepEqual(await periods({...snapshot,job:{revision_hash:'other'}}),{});
+ const now=new Date(),lease=new Date(now.getTime()+120000);
+ const claim={jobId:id,sourceItemId:id,revision:rev,source:'seoul_reservation',workerId:'fixture',claimedAt:now.toISOString(),leaseUntil:lease.toISOString()};
+ await db.query("insert into machimoa_review.processing_jobs(id,source_item_id,status,claimed_by,claimed_at,claim_lease_until,revision_hash) values($1,$1,'claimed','fixture',$2,$3,$4)",[id,claim.claimedAt,claim.leaseUntil,rev]);
+ await db.query('insert into public.source_fixture values($1,$2)',[id,snapshot]);
+ const captured=(await db.query("select machimoa_review.record_program_no_retry($1,'seoul_reservation') as c",[claim])).rows[0].c;
+ assert.deepEqual(captured.reservationSourcePeriods,dates);
+ await db.query("insert into machimoa_review.admin_review_events(source_item_id,revision_hash,changed_fields) values($1,$2,array['period:keep'])",[id, rev]);
+ assert.deepEqual(await periods(snapshot),{});
+ await db.exec('rollback');
  const project=async place=>(await db.query('select machimoa_review.editorial_evidence($1) as e',
    [{source:{normalized_payload:{provider_fields:{SVCID:'fixture',PLACENM:place}}}}])).rows[0].e.officialFields;
  assert.deepEqual(await project('석촌호수 아뜰리에'),[{origin:'structured',field:'venue',value:'석촌호수 아뜰리에'}]);

@@ -133,11 +133,12 @@ def protected_facts(f: dict[str, Any]) -> str:
     return "\n\n".join(reviewed_sections(f).values())
 
 
-def program_input(c: dict[str, Any], *, reviewing_candidate=False) -> str:
+def program_input(c: dict[str, Any], *, reviewing_candidate=False, public_facts=None) -> str:
     f = c["facts"]
     # Observed facts are explicitly separate; only the validated current facts are authoritative.
     changed = sorted(k for k in f if f[k] != c["observedFacts"].get(k))
     from ingest.seoul_content import source_description, validation_view
+    f = public_facts if public_facts is not None else f
     f = {**f, 'description': source_description(f['description'])}
     from ingest.myseoul_content import schedule_lines
     from ingest.seoul_fact_roles import weekly_input_evidence
@@ -199,9 +200,12 @@ def process_seoul_program_job(adapter: ProgramAIAdapter, *, source_item_id: str,
     capture_token = current_output.set(draft if no_retry else None)
     stage = 'summary'
     try:
+        from ingest.seoul_public_projection import public_generation_context
+        public_context = public_generation_context(c)
         owner = getattr(summarize_ko, "__self__", None)
         summarize_program = getattr(owner, "summarize_program_ko", summarize_ko)
-        content_ko, status_ko, model = summarize_program(program_input(c), c["facts"]["official_url"], title=c["title"])
+        content_ko, status_ko, model = summarize_program(program_input(c, public_facts=public_context["facts"]), c["facts"]["official_url"], title=c["title"])
+        c = public_context
         if status_ko != "success" or not isinstance(content_ko, str):
             raise ValidationError('summary_result', 'missing_or_invalid')
         draft.update(ko=content_ko, model=model)

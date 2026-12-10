@@ -235,6 +235,15 @@ def covered_condition(value, body):
     if re.search(r'단,|다만|예외|에 한해|에만 해당', body):
         return False
     sentences = list(_sentences(body))
+    # Compare the whole opt-out, including its advance-notice requirement.
+    # A bare "촬영" refers to photos only under an explicit photo statement.
+    opt_out = r'촬영을?원하지않(?:는경우|으면|으시면)(?:사전에|미리)(?:말씀해|알려)'
+    if re.fullmatch(r'(?:사진)?'+opt_out+r'주시면(?:촬영대상에서)?제외해드립니다', source):
+        for i, sentence in enumerate(sentences):
+            notice = key(sentence)
+            photo_context = i > 0 and '사진' in sentences[i-1] and '촬영' in sentences[i-1] and '영상' not in sentences[i-1]
+            if re.fullmatch(r'(?:사진)?'+opt_out+r'주세요', notice) and (notice.startswith('사진') or photo_context):
+                return True
     # A prohibition can also be an independent first clause of a longer
     # instruction. Keep the entire generated sentence including its other rules.
     if signature == ('no_recording',):

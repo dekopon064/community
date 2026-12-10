@@ -54,6 +54,15 @@ def supplement_reservation_venue(body, context):
     from ingest.seoul_evidence import variable_venue, matching_place, activity_locations
     native = (context.get('nativeConfirmedFacts') or {}).get('programFacts') or context['facts']
     mode = context['facts'].get('delivery') or native.get('delivery_mode')
+    if mode == 'offline' and len(native.get('activity_evidence', [])) == 1:
+        from ingest.location_evidence import meeting_places
+        meetings = set(meeting_places(native.get('description', '')))
+        if len(meetings) == 1:
+            meeting = meetings.pop()
+            if (meeting not in body and not variable_venue(native['description'])
+                    and not re.search(r'https?://|[<>|]|문의|미정|추후|코스별|회차별', meeting)
+                    and len(meeting) <= 150):
+                body = merge_reviewed_sections(body, {'[주요 내용]':format_reviewed_block('집결 장소: '+meeting)})
     if mode != 'offline' or native.get('activity_evidence') or native.get('meeting_evidence'):
         return body
     filters = context.get('filters') or (context.get('filterContext') or {}).get('data', {})
@@ -70,6 +79,11 @@ def supplement_reservation_venue(body, context):
     if len(values)!=1:
         return body
     value = values.pop()
+    # A provider facility mentioned only as an office, contact or meeting point
+    # does not establish where the activity takes place.
+    if any(value in line and re.search(r'문의|주최|기관\s*주소|집결|집합|거주', line)
+           for line in description.splitlines()):
+        return body
     if (not matching_place(value,(value,)) or variable_venue(value) or len(value)>150 or re.search(r'[\r\n<>\[\]|*]|https?://|문의|주최|거주|온라인|미정|별도\s*안내|추후|홈페이지',value)
             or value in body or value in context.get('title','')):
         return body
