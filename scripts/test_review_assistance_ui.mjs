@@ -256,11 +256,11 @@ async function editorialReceipt(){
 
 function safetyFixture(receipt){
  const fixture=batchFixture(receipt);
- for(const [i,caseName,title] of [[0,'capacity','인사도시유적전시관'],[1,'empty','자개 원데이클래스 · 빈 수정안'],[2,'move','자개 원데이클래스 · 안내 이동'],[3,'scope','자개 원데이클래스 · 조건 범위'],[4,'craft','자개 원데이클래스 · 재료와 촬영'],[5,'exhibit','전시해설 · 관람 활동'],[6,'limits','전시해설 · 수정안 보호'],[7,'split','자개 원데이클래스 · 분리된 입금 근거']]){
+ for(const [i,caseName,title] of [[0,'capacity','개인·단체 정원'],[1,'empty','자개 원데이클래스 · 빈 수정안'],[2,'move','자개 원데이클래스 · 안내 이동'],[3,'scope','자개 원데이클래스 · 조건 범위'],[4,'craft','자개 원데이클래스 · 재료와 촬영'],[5,'exhibit','전시해설 · 관람 활동'],[6,'limits','전시해설 · 수정안 보호'],[7,'split','자개 원데이클래스 · 분리된 입금 근거'],[8,'workshop','자개 원데이클래스 · 검토 부담'],[9,'museum','인사도시유적전시관 · 검토 부담']]){
    const item=fixture.items[i],data=receipt.safety[caseName];
    item.detail.content={...data.content,titleKo:'[합성] '+title};
    item.detail.source.body=data.source;
-   Object.assign(item.row,{title:item.detail.content.titleKo,quality:'complete',fact:data.fact,style:!data.fact});
+   Object.assign(item.row,{title:item.detail.content.titleKo,quality:'complete',fact:data.fact,style:data.result.some(r=>r.kind==='style')});
    item.result=data.result;
  }
  return fixture;
@@ -295,7 +295,7 @@ async function checkSafety(browser,width){
    assert.match(await page.evaluate(()=>document.activeElement.value??document.activeElement.textContent),/제외해드립니다/);
    await facts.getByRole('button',{name:'해당 문장 편집'}).nth(1).click();
    assert.ok(await page.evaluate(()=>!!document.activeElement.closest('#contentKo')));
-   await titles.filter({hasText:'인사도시유적전시관'}).click();
+   await titles.filter({hasText:'개인·단체 정원'}).click();
    await page.getByText('선택적 표현 개선 1건',{exact:true}).click();
    assert.equal(await facts.count(),0);
    await titles.filter({hasText:'안내 이동'}).click();
@@ -358,21 +358,33 @@ async function checkSafety(browser,width){
    await page.reload();
    await page.getByRole('button',{name:'AI 결과 후보 검토',exact:true}).click();
    await titles.filter({hasText:'관람 활동'}).click();
-   await page.getByText('선택적 표현 개선 2건',{exact:true}).click();
-   assert.equal(await page.getByRole('region',{name:/사실 수정 필요/}).count(),0);
-   await page.getByText('수정안 확인이 필요한 이유',{exact:true}).first().click();
-   await page.getByText('이미 전달된 활동이므로 원래 문구를 유지해도 됩니다.',{exact:true}).first().waitFor();
-   await titles.filter({hasText:'수정안 보호'}).click();
-   await page.getByText('선택적 표현 개선 2건',{exact:true}).click();
    const panel=page.getByRole('region',{name:'후보 품질 검수'});
-   assert.equal(await panel.getByRole('button',{name:'수정안 초안에 적용'}).count(),0);
-   const reasons=panel.getByText('수정안 확인이 필요한 이유',{exact:true});
-   for(const detail of await reasons.all())await detail.click();
-   assert.equal(await reasons.count(),4);
-   await panel.getByText(/개인 정원이 변경됩니다.*15명.*20명/).waitFor();
-   assert.equal(await panel.getByText(/기존 학년 범위를/).count(),2);
-   await panel.getByText(/개인 정원이 변경됩니다/).evaluate(el=>el.scrollIntoView({block:'center'}));
-   await page.screenshot({path:path.join(root,'.next/cache/limits-'+width+'.png')});
+   await panel.getByText('선택적 표현 개선 1건',{exact:true}).click();
+   assert.equal(await panel.getByText(/직접 편집/).count(),0);
+   await titles.filter({hasText:'수정안 보호'}).click();
+   await panel.getByText('점검 완료 · 지적 없음',{exact:true}).waitFor();
+   assert.equal(await panel.locator('article').count(),0);
+   assert.equal(await panel.getByText(/선택적 표현 개선/).count(),0);
+   // Replay a stored receipt predating the new worker, without rewriting it.
+   const past=fixture.items[6];
+   past.result=[{...fixture.items[0].result[0],operation:'manual',after:'',guard:{code:'scope'}}];
+   await panel.getByText('검수 결과 다시 확인').click();
+   await panel.getByText('점검 완료 · 지적 없음',{exact:true}).waitFor();
+   await titles.filter({hasText:'자개 원데이클래스 · 검토 부담'}).click();
+   const four=panel.getByRole('region',{name:'사실 수정 필요 4건'});
+   await four.getByText(/촬영 제외/).first().waitFor();
+   assert.equal(await four.locator('article').count(),4);
+   assert.equal(await four.getByText('수정안 초안에 적용').count(),7);
+   assert.equal(await panel.getByText(/선택적 표현 개선|직접 편집해/).count(),0);
+   await titles.filter({hasText:'인사도시유적전시관 · 검토 부담'}).click();
+   const style=panel.getByText('선택적 표현 개선 2건',{exact:true});
+   await style.waitFor();
+   assert.equal(await style.evaluate(el=>el.closest('details').open),false);
+   await style.click();
+   assert.equal(await panel.getByText('수정안 초안에 적용').count(),2);
+   assert.equal(await panel.getByText(/해당 .*편집|직접 편집해|사실 수정 필요|원문 근거 확인 필요/).count(),0);
+   assert.equal(fixture.checks,0);assert.equal(writes,0);
+   console.log('PASS '+width+'px workshop 4 facts, museum 2 optional, zero cosmetic manual edits and no calls');
    await titles.filter({hasText:'분리된 입금 근거'}).click();
    const important=page.getByRole('region',{name:'사실 수정 필요 3건',exact:true});
    const actions=important.getByRole('button',{name:'수정안 초안에 적용'});
@@ -485,13 +497,13 @@ async function checkPartial(browser,width,failedOnly){
    assert.equal(await panel.getByRole('button',{name:'수정안 초안에 적용'}).count(),0);
    await page.getByRole('button',{name:/^\[합성\] 후보 12 사실 차이/}).click();
    await panel.getByText('사실 수정 필요 1건').waitFor();
-   await panel.getByText('선택적 표현 개선 4건').click();
+   await panel.getByText('선택적 표현 개선 3건').click();
    const manual=panel.getByRole('region',{name:'원문 근거 확인 필요 1건'});
    await manual.getByText(/원문에서 인용 근거를 확인할 수 없습니다/).waitFor();
    assert.equal(await manual.getByRole('button',{name:'수정안 초안에 적용'}).count(),0);
    // The synthetic list renames titleKo. Its old suggestion has no target.
    assert.equal(await panel.getByRole('button',{name:'수정안 초안에 적용'}).count(),4);
-   await panel.getByText(/자동 적용할 수 있는 수정안이 없습니다/).waitFor();
+   assert.equal(await panel.getByText(/자동 적용할 수 있는 수정안이 없습니다/).count(),0);
    assert.ok(!(await panel.innerText({timeoutMs:2000})).includes('가짜 원문 인용'));
    await manual.getByRole('button',{name:'해당 문장 편집'}).press('Enter');
    assert.ok(await page.locator('#contentJa').evaluate(el=>el.contains(document.activeElement)));

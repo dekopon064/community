@@ -131,6 +131,7 @@ const operationNames:Record<string,string>={manual:'직접 확인',move_from:'�
 type Finding={guard?:{code:string;previous?:number;proposed?:number;operation:string;assessment:keyof typeof priorities};operation?:string;kind:'fact'|'evidence'|'style';issueKey?:string;comparison?:string;field:keyof CandidateContent;section:string;before:string;after:string;quote:string;reason:string};
 function validSuggestion(f:Finding,value:string){
   if(f.guard||typeof value!=='string'||typeof f.after!=='string'||f.kind==='evidence'||!f.before?.trim()||value.indexOf(f.before)<0||value.indexOf(f.before)!==value.lastIndexOf(f.before))return false;
+  if(f.operation==='relocate'&&(!f.after.trim()||!editsFor(value,f).length))return false;
   if(f.operation==='delete_duplicate'){
     const lines=value.split(/\r?\n/),i=lines.indexOf(f.before);
     const key=(line:string)=>line.replaceAll('**','').trim();
@@ -297,9 +298,12 @@ const comparisonLabels:Record<string,string>={
 };
 const priorities={fact:'사실 수정 필요',evidence:'원문 근거 확인 필요',style:'선택적 표현 개선'} as const;
 
-function groupFindings(result:(Finding|TranslationCheck)[]){
+function groupFindings(result:(Finding|TranslationCheck)[],saved:CandidateContent){
   const groups=new Map<string,{kind:keyof typeof priorities;label?:string;rows:(Finding|TranslationCheck)[]}>();
   result.forEach((finding,index)=>{
+    // Older receipts can contain guarded or incomplete optional operations.
+    // Always decide against the saved version so unsaved typing never hides a finding.
+    if(finding.kind==='style'&&!qualityPatch(saved,saved,finding))return;
     const kind=finding.kind==='translation'?(finding.patch||finding.assessment==='fact'?'fact':'evidence'):finding.kind;
     // Only a new check explicitly linking the same grounded issue may group languages.
     const key=finding.kind!=='translation'&&finding.issueKey
@@ -371,10 +375,10 @@ function EditorialFinding({finding:f,id,version,saved,content,change,locked,last
         &&<> 기존 {f.guard.previous}명 → 제안 {f.guard.proposed}명</>}</p>
       <p>AI 판단 · {priorities[f.guard.assessment]} · {operationNames[f.guard.operation]} ({f.guard.code})</p>
     </details>}
-    {conflict&&<p role="status">현재 초안과 수정 위치가 겹치거나 편집값이 달라졌습니다. 해당 문장을 확인하세요.</p>}
+    {conflict&&f.kind!=='style'&&<p role="status">현재 초안과 수정 위치가 겹치거나 편집값이 달라졌습니다. 해당 문장을 확인하세요.</p>}
     {!applicable&&f.kind!=='evidence'&&f.guard?.code!=='covered'&&<p className="text-sm">자동 적용할 수 있는 수정안이 없습니다. 해당 내용을 직접 편집해 주세요.</p>}
     <div className="flex flex-wrap gap-2">
-      <button type="button" className={secondaryButton} disabled={locked} onClick={editFinding}>{f.before?'해당 문장 편집':'해당 구역 편집'}</button>
+      {f.kind!=='style'&&<button type="button" className={secondaryButton} disabled={locked} onClick={editFinding}>{f.before?'해당 문장 편집':'해당 구역 편집'}</button>}
       {applicable&&<button type="button" className={secondaryButton} disabled={locked||kept||!qualityPatch(saved,content,f,applied)} onClick={apply}>수정안 초안에 적용</button>}
       {f.kind!=='evidence'&&<button type="button" className={secondaryButton} disabled={locked} aria-pressed={kept} onClick={()=>keep(!kept)}>{kept?'현재 문구 유지 선택됨':'현재 문구 유지'}</button>}
     </div>{notice&&<p role="status">{notice}</p>}
@@ -383,7 +387,7 @@ function EditorialFinding({finding:f,id,version,saved,content,change,locked,last
 
 export function CandidateQuality({id,version,saved,content,change,locked,retry}:{retry?:(run:string)=>void;id:string;version:string;saved:CandidateContent;content:CandidateContent;change:(c:CandidateContent)=>void;locked:boolean}){
   const {response,loaded,error,reload}=useAdvice<Finding|TranslationCheck>('quality',id,version);
-  const groups=groupFindings(response?.result??[]);
+  const groups=groupFindings(response?.result??[],saved);
   const stamp=JSON.stringify([id,version,response?.lastRun]);
   const [history,setHistory]=useState<{stamp:string;rows:Finding[]}>({stamp:'',rows:[]});
   const applied=history.stamp===stamp?history.rows:[];
@@ -423,7 +427,7 @@ export function CandidateQuality({id,version,saved,content,change,locked,retry}:
       <button type="button" className={secondaryButton} onClick={reload}>검수 결과 다시 확인</button>
       {retryNotice&&<p role="status">{retryNotice}</p>}
       {response?.result&&<>
-      {!response.result.length&&<p>{response.pending||response.qualityFailure?'기존 결과 · 지적 없음':'점검 완료 · 지적 없음'}</p>}
+      {!groups.length&&<p>{response.pending||response.qualityFailure?'기존 결과 · 지적 없음':'점검 완료 · 지적 없음'}</p>}
       {groups.length>0&&groups.every(([,group])=>group.kind==='evidence')&&
         <p>적용 가능한 수정안 0건 · 원문 근거를 확인해 주세요.</p>}
       {(['fact','evidence','style'] as const).map(kind=>{

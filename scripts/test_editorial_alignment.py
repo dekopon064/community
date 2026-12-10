@@ -10,7 +10,7 @@ from ingest.ai_chatgpt_plan import ChatGPTPlanAdapter
 from ingest.ai_claude import summary_system_prompt, translation_system_prompt
 from ingest.connectors.seoul_reservation import parse_body
 from ingest.editorial_evidence import source_evidence
-from ingest.review_assistance import quality_rows
+from ingest.review_assistance import quality_rows, operator_findings, QualityInputError
 from ingest.reclassification_ai import classification_input, merge_visitor_information
 from ingest.pc_worker_existing import ExistingWorkers
 from ingest.program_ai import ProgramAIAdapter
@@ -87,6 +87,9 @@ class EditorialTests(unittest.TestCase):
                 before=f'{day} {clock}'
                 row=result_row('contentKo',before,'',clock,comparison='summary_change',basis='weekday_assignment',operation='manual')
                 self.assertEqual(len(self.review({'contentKo':before},[row],{'sourceEvidence':evidence},captured['plain_text'])),expected)
+                disguised=dict(row,kind='style',comparison='wording')
+                flagged=operator_findings(self.review({'contentKo':before},[disguised],{'sourceEvidence':evidence},captured['plain_text']))
+                self.assertEqual([r['kind'] for r in flagged],['fact']*expected)
                 missing=self.review({'contentKo':before},[row],{},captured['plain_text'])
                 self.assertEqual((missing[0]['kind'],missing[0]['after']),('evidence',''))
             for day in ['平日' if weekday=='평일' else '水曜日']:
@@ -237,6 +240,7 @@ class EditorialTests(unittest.TestCase):
             self.assertEqual(quality_rows(lambda:model,QUOTE,{'sourceName':src},content,{}),[])
             request,=client.calls
             self.assertIn(scope,request['instructions'])
+            self.assertIn('표현 정리만을 위한 직접 편집 요청은 생략',request['instructions'])
             self.assertNotIn(SEOUL_SCHEDULE_DISPLAY_RULES,request['instructions'])
             self.assertNotIn(MYSEOUL_FEE_RULES,request['instructions'])
             self.assertIn(BODY_FORMAT_RULES,summary_system_prompt('{}'))
@@ -244,7 +248,43 @@ class EditorialTests(unittest.TestCase):
             self.assertIn(TRANSLATION_TERMINOLOGY,translation_system_prompt())
             self.assertEqual(json.loads(request['input'][0]['content'])['fullContext'],content)
 
+def workload_packet(case):
+    if case=='workshop':
+        p=split_packet()
+        p['source']=p['source'].replace('신청 당일 체험비를 입금해주세요.',
+            '예약금 입금 확인 후 예약이 최종 확정 되오니 신청 당일 체험비를 입금해주세요.')
+        for row in p['fixes']:
+            if row['issueKey']=='payment':
+                row.update(kind='style',comparison='wording')
+        rule='미입금 상태가 지속될 경우 예약이 취소되며, 이후 클래스 이용이 제한될 수 있습니다.'
+        ko=rule
+        ja='未入金が続くと予約が取り消され、以後の利用が制限される場合があります。'
+        p['source']+='\n'+rule
+        p['content']['contentKo']+='\n'+ko
+        p['content']['contentJa']+='\n'+ja
+        p['fixes'].append(dict(result_row('contentJa',ja,
+            '未入金が続くと予約は取り消されます。以後の利用が制限される場合があります。',rule,
+            comparison='translation_change',key='cancel',operation='replace'),reason='취소와 이후 제한의 확실성이 다릅니다.'))
+        return p
+    p=limit_packet()
+    for row in p['fixes']:
+        row.update(kind='style',comparison='wording',reason='표현을 정리합니다.')
+    for key,ko,ja,new in [
+        ('exceptions','안내견 이외의 반려동물과 음식물은 반입할 수 없습니다.',
+         '盲導犬以外のペットと食べ物は持ち込めません。','ペットと食べ物は持ち込めません。'),
+        ('sessions','해설 11:00, 14:00, 16:00','解説 11時、14時、16時','解説 11:00、14:00、16:00'),
+        ('visit','관람 09:00~18:00, 입장 마감 17:30','観覧 9時～18時、最終入場17時30分','観覧 09:00～18:00、最終入場17:30')]:
+        p['source']+='\n'+ko
+        p['content']['contentKo']+='\n'+ko
+        p['content']['contentJa']+='\n'+ja
+        p['fixes'].append(dict(result_row('contentJa',ja,new,ko,key=key,operation='replace',
+                                kind='style',comparison='wording'),reason='표현을 통일합니다.'))
+    return p
+
+
 def safety_packet(case):
+    if case in ('workshop','museum'):
+        return workload_packet(case)
     if case=='split':
         return split_packet()
     if case=='limits':
@@ -400,6 +440,62 @@ class AdviceSafetyTests(unittest.TestCase):
         rows=quality_rows(provider,packet['source'],{},packet['content'],{})
         provider.return_value.review_advice.assert_called_once()
         return rows
+
+    def test_workload_projection(self):
+        for case,expected,remaining in [('workshop',(4,1,4),(4,0,0)),('museum',(0,5,5),(0,2,0))]:
+            def counts(rows):
+                return (*(len({(r['issueKey'],r['quote']) for r in rows if r['kind']==k})
+                          for k in ('fact','style')),sum(r['operation']=='manual' for r in rows))
+            raw=self.run_packet(safety_packet(case))
+            self.assertEqual(counts(raw),expected)
+            with self.assertLogs('ingest.review_assistance',level='DEBUG') as logs:
+                visible=operator_findings(raw)
+            self.assertEqual(len(logs.output),expected[-1])
+            self.assertEqual(counts(visible),remaining)
+            self.assertEqual(len(visible),7 if case=='workshop' else 2)
+            self.assertTrue(all(r['after'] and not r.get('guard') for r in visible))
+
+    def test_mislabelled_edits_compare_saved_facts_not_model_rewrite(self):
+        for source,before,kind in [
+            ('집결지: 별관','집결지: 본관','evidence'),
+            ('운영 시간: 11:00~16:00','운영 시간: 11:00~18:00','evidence'),
+            ('입장료: 2만원','입장료: 2천원','evidence'),
+            ('개인 12명, 단체 26명','個人26名、団体12名','fact'),
+            ('초등학교 2~5학년 권장','小学校3～5年生','fact'),
+            ('신청 당일 수강료를 입금해주세요.','신청 다음날 수강료를 입금해주세요.','fact'),
+            ('신청 당일 이용자 명의로 참가비를 입금해주세요.','申込当日に申込者名義で参加費を振り込んでください。','fact'),
+            ('어린이 보호자 동반 필수','어린이 보호자 동반 권장','fact'),
+            ('미입금 시 예약이 취소됩니다.','未入金の場合は予約が取り消される場合があります。','fact'),
+            ('누구나 가능, 어린이 보호자 동반 필수','누구나 참여 가능','evidence'),
+            ('안내견 이외의 동물 반입 금지','동물 반입 금지','evidence')]:
+            field='contentJa' if '。' in before or '個人' in before or '年生' in before else 'contentKo'
+            row=result_row(field,before,'',source,kind='style',comparison='wording',operation='manual')
+            result=operator_findings(self.run_packet(dict(source=source,content={field:before},fixes=[row])))
+            self.assertEqual([(r['kind'],r['after']) for r in result],[(kind,'')],source)
+
+    def test_mixed_valid_invalid_and_incomplete_edits(self):
+        p=safety_packet('capacity')
+        p['fixes'][1]['after']=''
+        only,=operator_findings(self.run_packet(p))
+        self.assertEqual(only['field'],'contentKo')
+        p['fixes'][1].update(quote='근거 없음',comparison='translation_change',kind='fact')
+        self.assertEqual([r['kind'] for r in operator_findings(self.run_packet(p))],['evidence','style'])
+        p=safety_packet('workshop')
+        p['fixes']=[r for r in p['fixes'] if r['issueKey']=='payment' and r['operation']=='move_from']
+        self.assertEqual(operator_findings(self.run_packet(p)),[])
+        p=safety_packet('empty')
+        self.assertTrue(all(r['kind']=='fact' for r in operator_findings(self.run_packet(p))))
+        with self.assertRaises(QualityInputError):
+            self.run_packet(dict(p,fixes=[{'kind':'style'}]))
+        self.assertEqual(operator_findings(self.run_packet(dict(p,fixes=[]))),[])
+
+    def test_cosmetic_unsafe_values_and_mixed_diagnostic(self):
+        for before,after in [('수요일 11:10','금요일 11:10'),('오후 3시','오후 3시 15분'),
+                             ('금액 2만원','금액 2천원'),('예약 가능','예약 가능 30명')]:
+            row=result_row('contentKo',before,after,'',kind='style',comparison='wording',operation='replace')
+            raw=self.run_packet(dict(source='합성 자료',content={'contentKo':before},fixes=[row]))
+            check={'kind':'translation','assessment':'fact'}
+            self.assertEqual(operator_findings([check,*raw]),[check],before)
 
     def test_manual(self):
         packet=safety_packet('empty')
@@ -755,12 +851,14 @@ def worker_fixture(sql,case=None):
     result=read()['result']
     if case:
         entry=next(r for r in sql('select public.quality_batch_catalog()',[]) if r['id']==candidate)
-        assert entry['fact']==(case not in ('capacity','exhibit','limits')) and models==['candidate_quality'],result
-        assert [r.get('operation') for r in result]=={'limits':['manual']*4,'split':['relocate']*3+['insert_after','relocate','insert_after']+['relocate']*2,'craft':['relocate']*3+['insert_after','relocate','insert_after']+['relocate']*2,'exhibit':['replace']*2+['manual']*2,'empty':['manual']*4,'move':['relocate']*2,'capacity':['replace']*2,'scope':['relocate']*3+['insert_after','relocate','insert_after']+['relocate']*2}[case],result
+        assert entry['fact']==(case not in ('capacity','exhibit','limits','museum')) and models==['candidate_quality'],result
+        assert [r.get('operation') for r in result]=={'workshop':['relocate']*3+['insert_after','relocate','insert_after','replace'],'museum':['replace']*2,'limits':[],'split':['relocate']*3+['insert_after','relocate','insert_after']+['relocate']*2,'craft':['relocate']*3+['insert_after','relocate','insert_after']+['relocate']*2,'exhibit':['replace']*2,'empty':['manual']*4,'move':['relocate']*2,'capacity':['replace']*2,'scope':['relocate']*3+['insert_after','relocate','insert_after']+['relocate']*2}[case],result
         assert sql('select candidate from public.fixture where id=$1',[candidate])==detail
         if case=='limits':
-            assert {r['guard']['code'] for r in result}=={'capacity_person','capacity_mapping','grade_missing'}
-            assert result[0]['guard']['previous']==15 and result[0]['guard']['proposed']==20
+            assert result==[] and not any(entry[k] for k in ('style','manual','fact'))
+        if case in ('workshop','museum'):
+            assert entry['style']==(case=='museum') and not entry['manual']
+            assert all(r['after'] and not r.get('guard') for r in result)
         if case=='split':
             assert len({r['issueKey'] for r in result})==4
             assert all('이용자명으로' in r['quote'] and r['kind']=='style' for r in result[-2:])
@@ -944,5 +1042,5 @@ if __name__=='__main__' and '--sql-fixture' in sys.argv:
             raise RuntimeError(reply['error'])
         return reply.get('value')
     receipt=worker_fixture(query)
-    receipt['safety']={case:worker_fixture(query,case) for case in ('empty','move','capacity','scope','craft','exhibit','split','limits')}
+    receipt['safety']={case:worker_fixture(query,case) for case in ('empty','move','capacity','scope','craft','exhibit','split','limits','workshop','museum')}
     print(json.dumps({'receipt':receipt}),flush=True)
