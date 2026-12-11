@@ -20,8 +20,7 @@ function render(markdown) {
   return renderToStaticMarkup(
     createElement(ReactMarkdown, {
       remarkPlugins: [[remarkGfm, { singleTilde: false }]],
-      children: markdown,
-    }),
+    }, markdown),
   );
 }
 

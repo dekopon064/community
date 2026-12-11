@@ -1,16 +1,20 @@
-const assert=require('node:assert/strict'), fs=require('node:fs'),path=require('node:path'),vm=require('node:vm');
-const root=process.cwd(),ts=require(path.join(root,'node_modules/typescript'));
-const contracts=require(path.join(root,'app/lib/comments/contracts.ts'));
+// Keep the existing .cjs test command and load native ES modules relative to this file.
+(async()=>{
+const {default:assert}=await import('node:assert/strict');
+const fs=await import('node:fs'),path=await import('node:path'),vm=await import('node:vm');
+const {webcrypto}=await import('node:crypto');
+const root=path.resolve(__dirname,'..'),{default:ts}=await import('typescript');
+const contracts=await import('../app/lib/comments/contracts.ts');
 const source=fs.readFileSync(path.join(root,'app/components/ContentComments.tsx'),'utf8');
 let messages=JSON.parse(fs.readFileSync(path.join(root,'messages/ko.json'))).Comments;
-let slots=[],index=0,effects=[],tree,checks=0,calls=[],viewer={signedIn:true,code:'00031',moderator:false},outcome='absent',createMode='uncertain',delayResolve;
+let slots=[],index=0,effects=[],tree,checks=0,calls=[],viewer={signedIn:true,code:'00031',moderator:false},outcome='absent',createMode='uncertain';
 const check=v=>{assert.ok(v);checks++};
 const depsEqual=(a,b)=>a&&b&&a.length===b.length&&a.every((v,i)=>Object.is(v,b[i]));
 const react={useState(init){const i=index++;if(!(i in slots))slots[i]={value:typeof init==='function'?init():init};return [slots[i].value,v=>{slots[i].value=typeof v==='function'?v(slots[i].value):v}]},useRef(value){const i=index++;return (slots[i]??={current:value})},useId(){index++;return 'test-input'},useCallback(fn,deps){const i=index++;if(!slots[i]||!depsEqual(slots[i].deps,deps))slots[i]={value:fn,deps};return slots[i].value},useEffect(fn,deps){const i=index++;if(!slots[i]||!depsEqual(slots[i].deps,deps)){slots[i]={deps};effects.push(fn)}}};
 const jsx=(type,props)=>({type,props:props??{}});
-const sandbox={module:{exports:{}},exports:{},console,URLSearchParams,Intl,Date,Map,Set,Error,crypto:require('node:crypto').webcrypto,queueMicrotask,window:new EventTarget(),fetch:async(url,options={})=>{
+const sandbox={module:{exports:{}},exports:{},console,URLSearchParams,Intl,Date,Map,Set,Error,crypto:webcrypto,queueMicrotask,window:new EventTarget(),fetch:async(url,options={})=>{
  const body=options.body?JSON.parse(options.body):null;calls.push({url,body});
- if(body?.action==='create'){if(createMode==='delayed')await new Promise(r=>delayResolve=r);if(createMode==='uncertain')return {ok:false,status:503,json:async()=>({error:'unavailable'})};if(createMode==='knownFailure')return {ok:false,status:429,json:async()=>({error:'rate_limited'})};return {ok:true,status:200,json:async()=>({outcome:'accepted'})};}
+ if(body?.action==='create'){if(createMode==='uncertain')return {ok:false,status:503,json:async()=>({error:'unavailable'})};if(createMode==='knownFailure')return {ok:false,status:429,json:async()=>({error:'rate_limited'})};return {ok:true,status:200,json:async()=>({outcome:'accepted'})};}
  if(body?.action==='prepare')return {ok:true,status:200,json:async()=>({code:viewer.code??'00031'})};
  if(url.includes('requestId='))return {ok:true,status:200,json:async()=>({outcome})};
  return {ok:true,status:200,json:async()=>({viewer:{...viewer},items:[],next:null})};
@@ -27,7 +31,6 @@ const textarea=()=>nodes(tree).find(n=>n.type==='textarea');
 const flush=async()=>{for(let i=0;i<5;i++){await new Promise(r=>setImmediate(r));render()}};
 const writes=()=>calls.filter(c=>c.body?.action==='create');
 function reset(code){slots=[];effects=[];calls=[];viewer={signedIn:true,code,moderator:false};sandbox.window=new EventTarget();createMode='uncertain';outcome='absent';}
-(async()=>{
  for(const code of ['00000','00031','99999']){
   reset(code);render();await flush();check(text(tree).includes('마을주민 '+code));check(!calls.some(c=>c.body));
   sandbox.window.dispatchEvent(new Event('focus'));await flush();check(text(tree).includes('마을주민 '+code));check(!calls.some(c=>c.body));

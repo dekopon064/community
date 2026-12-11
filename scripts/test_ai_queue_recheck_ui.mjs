@@ -97,15 +97,17 @@ row.props.action.props.onClick();eq(states[0],null);eq(myChanged,null);eq(myDraf
 // Actual workspace callback routes each source to its existing facts panel.
 const Workspace=load('app/components/admin/ReviewWorkspace.tsx').default;
 function workspace(){cursor=0;refCursor=0;effects=[];return Workspace();}
-function resetWorkspace(){states=[];refs=[];workspace();states[0]='ai';states[13]=false;}
+// ReviewWorkspace keeps the editor content separately from loading and note.
+const loadingSlot=14, noteSlot=23;
+function resetWorkspace(){states=[];refs=[];workspace();eq(states[loadingSlot],true);eq(states[noteSlot],'');states[0]='ai';states[loadingSlot]=false;}
 for(const [source,slot,other] of [['seoul_reservation',3,4],['myseoul_program',4,3]]){
  resetWorkspace();const ai=nodes(workspace()).find(n=>n?.type?.name==='AiQueuePanel');ok(ai);
- ai.props.onReview({...initial,sourceName:source,recheckPending:true,status:'cancelled'});eq(states[0],'facts');eq(states[slot],initial.sourceItemId);eq(states[other],null);states[13]=false;
+ ai.props.onReview({...initial,sourceName:source,recheckPending:true,status:'cancelled'});eq(states[0],'facts');eq(states[slot],initial.sourceItemId);eq(states[other],null);states[loadingSlot]=false;
  ok(nodes(workspace()).some(n=>n?.type?.name===(source==='seoul_reservation'?'ProgramReviewPanel':'MySeoulReviewPanel')));
 }
 resetWorkspace();let ai=nodes(workspace()).find(n=>n?.type?.name==='AiQueuePanel');ai.props.onReview(initial);eq(states[0],'ai');
 ai.props.onBusy(true);ai=nodes(workspace()).find(n=>n?.type?.name==='AiQueuePanel');ai.props.onReview({...initial,recheckPending:true});eq(states[0],'ai');
-resetWorkspace();states[21]='다른 초안';ai=nodes(workspace()).find(n=>n?.type?.name==='AiQueuePanel');ai.props.onReview({...initial,recheckPending:true});eq(states[0],'ai');eq(states[21],'다른 초안');
+resetWorkspace();states[noteSlot]='다른 초안';ai=nodes(workspace()).find(n=>n?.type?.name==='AiQueuePanel');ai.props.onReview({...initial,recheckPending:true});eq(states[0],'ai');eq(states[noteSlot],'다른 초안');
 // Only the authoritative failed-Seoul capability exposes the existing recheck
 // controls. No quick exclusion or automatic POST/AI execution is introduced.
 seed({...initial,status:'failed',canRecheck:true,canExclude:false});
@@ -135,16 +137,38 @@ for (const day of [21,28]) {
   ok(decision.patch.description.includes(sessionLine));ok(decision.patch.description.includes('12. 31.'));
   eq(decision.patch.conditions,[decision.conflict.corrected,'고유 조건']);ok(facts.description.includes('31.(토)'));
   eq(sessionDecision({...facts,description:description.replace(sessionLine,'날짜 미정')}),null);
-  states=[];effects=[];cursor=0;
+  states=[];effects=[];refs=[];refCursor=0;cursor=0;
   const snapshot={description,observed:description,draft:{stage:'korean_validation',diagnostic:{
     rule:'calendar_weekday',reason:'mismatch',expected:4,actual:6,location:{field:'content_ko'}},output:{ko:'합성 요약'}}};
   globalThis.fetch=async(url,init)=>{ok(url.endsWith('?view=failed-schedule'));ok(!init.method);return Response.json({snapshot});};
   const props={jobId:id,sourceItemId:id};
   SeoulFailedDraft(props);const cleanup=effects[0]();await new Promise(resolve=>setTimeout(resolve,0));
-  cursor=0;const rendered=text(SeoulFailedDraft(props));cleanup();
+  cursor=0;refCursor=0;const rendered=text(SeoulFailedDraft(props));cleanup();
   for(const v of [sessionLine,commonLine,'수집 원문의 전체 운영 안내','안내 토요일 / 달력 목요일','한국어 본문 검증','한국어 있음','일본어 없음']) ok(rendered.includes(v));
 }
 console.log('PASS: both frozen session conflicts, retained outputs, operator decision and original facts.');
+
+// A program draft loads only on click. Unmounting cancels a pending GET.
+states=[];effects=[];refs=[];refCursor=0;cursor=0;
+const draftReads=[];
+let resolveRead;
+globalThis.fetch=(url,init)=>{
+  ok(url.endsWith('?view=private-draft'));ok(!init.method);
+  draftReads.push(init.signal);
+  return new Promise(resolve=>{resolveRead=resolve;});
+};
+const lazyDraft=SeoulFailedDraft({jobId:id,sourceItemId:id,programDraft:true});
+const disposeDraft=effects[0]();
+eq(draftReads.length,0);
+const readDraft=nodes(lazyDraft).find(n=>n?.type==='button').props.onClick;
+readDraft();readDraft();eq(draftReads.length,1);
+disposeDraft();ok(draftReads[0].aborted);
+const oldState=structuredClone(states);
+resolveRead(Response.json({draft:{id:'stale'}}));
+await new Promise(resolve=>setImmediate(resolve));
+eq(states,oldState);
+globalThis.fetch=oldFetch;
+console.log('PASS: lazy private read, single request and late response ignored.');
 
 const {recordedWeekTable}=load('app/lib/review/seoul-session-decision.ts');
 const flat=recordedWeekTable('시간 / 요일\n화\n수\n목\n금\n토\n일\n16:00\n5회차\n(일본어)\n5회차(중국어)\n5회차(영어)\n4회차\n4회차');

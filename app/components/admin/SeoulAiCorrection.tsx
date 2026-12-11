@@ -1,6 +1,6 @@
 'use client';
 
-import { useCallback, useEffect, useState } from 'react';
+import { useCallback, useEffect, useRef, useState } from 'react';
 import type { CandidateContent } from '@/app/lib/review/contracts';
 import { sourceLink } from '@/app/lib/review/presentation';
 import { secondaryButton } from './ReviewEditors';
@@ -71,34 +71,44 @@ const outcomeText: Record<string, string> = {
 
 export function SeoulFailedDraft({ jobId, sourceItemId, programDraft = false, canRecheck = false }: { canRecheck?: boolean; programDraft?: boolean; jobId: string; sourceItemId: string }) {
   const [draft, setDraft] = useState<Draft | null>(null);
-  const [pending, setPending] = useState(false);
+  // The parent keys this component by job and version. Only failed schedules load on mount.
+  const [pending, setPending] = useState(!programDraft);
   const [message, setMessage] = useState('');
   const [loaded, setLoaded] = useState(false);
   const [snapshot, setSnapshot] = useState<{description:string;observed:string;code:string} | null>(null);
   const endpoint = '/api/admin/seoul-ai-correction/' + jobId + (programDraft ? '?view=private-draft' : '?view=failed-schedule');
-  const read = useCallback(async (signal?: AbortSignal) => {
-    setPending(true);
-    try {
-      const response = await fetch(endpoint, { cache: 'no-store', signal });
+  const request = useRef<AbortController | null>(null);
+  const read = useCallback(() => {
+    if (request.current) return;
+    const controller = new AbortController();
+    request.current = controller;
+    const { signal } = controller;
+    return fetch(endpoint, { cache: 'no-store', signal }).then(async response => {
       if (!response.ok) throw new Error();
       const data = await response.json();
-      if (signal?.aborted) return;
+      if (signal.aborted) return;
       setSnapshot(data.snapshot ?? null);
       setDraft(programDraft ? data.draft ?? null : data.snapshot?.draft ?? null);
       setLoaded(true);
       setMessage('');
-    } catch {
-      if (!signal?.aborted) {
+    }).catch(() => {
+      if (!signal.aborted) {
         setDraft(null); setSnapshot(null); setLoaded(false);
         setMessage('비공개 실패 기록을 불러오지 못했습니다.');
       }
-    } finally { if (!signal?.aborted) setPending(false); }
+    }).finally(() => {
+      if (request.current === controller) {
+        request.current = null;
+        setPending(false);
+      }
+    });
   }, [endpoint, programDraft]);
   useEffect(() => {
-    if (programDraft) return;
-    const controller = new AbortController();
-    void read(controller.signal);
-    return () => controller.abort();
+    if (!programDraft) void read();
+    return () => {
+      request.current?.abort();
+      request.current = null;
+    };
   }, [programDraft, read]);
 
   const clash = snapshot && rangeConflict(snapshot.description);
@@ -109,7 +119,7 @@ export function SeoulFailedDraft({ jobId, sourceItemId, programDraft = false, ca
   return <section aria-label="비공개 실패 초안" className="mt-6 border-t border-info-rule py-4">
     <h4 className="font-semibold">{programDraft ? '비공개 실패 초안' : '실패 원인과 다음 행동'}</h4>
     <p className="mt-2 break-all text-sm">항목 ID {sourceItemId} · 작업 ID {jobId}</p>
-    <button type="button" className={secondaryButton} disabled={pending} onClick={() => void read()}>
+    <button type="button" className={secondaryButton} disabled={pending} onClick={() => { setPending(true); void read(); }}>
       {loaded ? '최신 상태 확인' : programDraft ? '실패 초안 보기' : '실패 기록 확인'}
     </button>
     {message && <p role="status" className="mt-2">{message}</p>}
