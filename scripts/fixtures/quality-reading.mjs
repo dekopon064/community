@@ -7,7 +7,7 @@ const booking = {
   reason:'원문의 ‘개인 관람객과 동일하게’는 일반 단체도 같은 예약 경로를 이용하라는 뜻입니다. ‘개인별로’는 한 명씩 따로 예약해야 한다는 의무로 읽혀 신청 단위를 바꾸므로, 예약 경로와 현장 참여 조건만 명시합니다.',
   field:'contentKo', section:'신청 방법',
   before:'한국어 해설은 서울시 공공서비스예약에서 개인별로 사전 예약하며, 예약자 우선으로 잔여 인원만 현장 참여할 수 있습니다.',
-  after:'한국어 해설을 사전 예약하려면 서울시 공공서비스예약을 이용해 주세요.\n사전 예약이 우선이며, 남은 자리가 있을 때만 현장에서 참여할 수 있습니다.',
+  after:'한국어 해설을 사전 예약하려면 서울시 공공서비스예약을 이용해 주세요.\\\n사전 예약이 우선이며, 남은 자리가 있을 때만 현장에서 참여할 수 있습니다.',
 };
 const ja = {...booking,field:'contentJa',section:'申請方法',after:'',
   before:'韓国語の解説はソウル市公共サービス予約で個人ごとに事前予約し、予約者優先で、残りの定員分のみ当日参加できます。',
@@ -25,7 +25,7 @@ const style = {kind:'style',field:'contentJa',section:'日程案内',quote:'자�
   before:'自由観覧は火曜日～日曜日の9時～18時で、入場は17時30分に締め切ります。',
   after:'自由観覧は火曜日～日曜日の09:00～18:00で、入場は17:30に締め切ります。',reason:'시각 표기를 통일할 수 있습니다.'};
 
-export function reviewExample(fixture,origin){
+export function reviewExample(fixture,origin,receipt){
   const [item]=fixture.items.splice(0);
   const title='[합성] 딜쿠샤 전시해설 사전예약 (12월)';
   Object.assign(item.row,{title,sourceName:'seoul_reservation',quality:'complete',fact:true,manual:true,style:true,retryAllowed:true,lastRun:'27000000-0000-4000-8000-000000000011'});
@@ -34,6 +34,12 @@ export function reviewExample(fixture,origin){
     contentKo:['[일정 안내]','| 구분 | 회차 |','| --- | --- |',times.before,'| 주말·공휴일 | 10:00 · 15:00 |','','[신청 방법]',booking.before,'10인 이상 단체는 별도 문의해 주세요.'].join('\n'),
     contentJa:['[日程案内]','| 区分 | 時刻 |','| --- | --- |',timesJa.before,'| 週末・祝日 | 10:00・15:00 |','',style.before,'','[申請方法]',ja.before,'10人以上の団体は別途お問い合わせください。'].join('\n')};
   item.result=[booking,ja,times,timesJa,style];
+  if(receipt){
+    assert.ok(receipt.content.contentKo.includes(booking.before)&&receipt.content.contentJa.includes(ja.before));
+    item.detail.source.body=receipt.source+'\n'+times.quote+'\n'+style.quote;
+    item.result=[...receipt.result,times,timesJa,style];
+    fixture.variant=receipt.result[1].guard?'blocked':'minimal';
+  }
   fixture.items.push(item);
   const reply=fixture.reply;
   fixture.reply=async(url,method,body)=>url.pathname==='/original'
@@ -64,17 +70,66 @@ export async function checkReviewExample(browser,width,fixture,origin,respond){
     await fact.waitFor();await evidence.waitFor();
     assert.ok(await page.evaluate(()=>document.documentElement.scrollWidth<=innerWidth));
     const before=process.argv.includes('--capture-before');
-    if(process.env.REVIEW_CAPTURE_DIR)await panel.screenshot({path:path.join(process.env.REVIEW_CAPTURE_DIR,'review-'+(before?'before':'after')+'-'+width+'.png')});
+    const capture=async name=>{
+      if(process.env.REVIEW_CAPTURE_DIR)await panel.screenshot({path:path.join(process.env.REVIEW_CAPTURE_DIR,'review-'+name+'-'+width+'.png')});
+    };
+    if(!fixture.variant)await capture(before?'before':'legacy');
     console.log(width,await panel.boundingBox(),await fact.locator('blockquote').count(),'booking quotes');
     if(before)return;
     assert.equal(await fact.locator('article').count(),1);
+    await fact.getByText('한·일 공통 문제',{exact:true}).waitFor();
+    const buttons=fact.getByRole('button',{name:'수정안 초안에 적용'});
+    const status=label=>fact.getByText(label,{exact:true});
+    if(fixture.variant){
+      const [ko,jaRow]=fixture.items[0].result;
+      assert.deepEqual(await fact.locator('blockquote').allTextContents(),[ko.quote]);
+      assert.equal(ko.after,booking.before.replace('개인별로 ',''));
+      const blocked=fixture.variant==='blocked';
+      assert.equal(await buttons.count(),blocked?1:2);
+      assert.equal(await status('수정안 적용 가능').count(),blocked?1:2);
+      if(blocked){
+        assert.equal(await fact.locator('p[lang="ja"] mark').textContent(),'個人ごとに');
+        await status('직접 편집 필요').waitFor();
+        await status('수정 방향').waitFor();
+        await fact.getByText(/예약 경로와 신청 단위를 구분/).waitFor();
+        await fact.getByText('자동 적용할 수 없는 이유',{exact:true}).click();
+        await fact.getByText(/수정안에서 기존 우선순위/).waitFor();
+        assert.ok(!(await fact.innerText()).includes(ja.before.replace('個人ごとに','').replace('予約者優先で、','')));
+        await capture('after');
+        await fact.getByRole('button',{name:'해당 문장 편집'}).last().click();
+        assert.equal(await page.evaluate(()=>window.getSelection().toString()),'個人ごとに');
+        await buttons.first().click();
+        await status('초안 적용 완료').waitFor();
+        await status('직접 편집 필요').waitFor();
+        assert.ok((await page.locator('#contentJa').innerText()).includes(ja.before));
+        assert.ok((await page.locator('#contentKo').innerText()).includes(ko.after));
+      }else{
+        assert.equal(jaRow.after,ja.before.replace('個人ごとに',''));
+        assert.equal((await fact.locator('p[lang="ja"] del').allTextContents()).join(''),'個人ごとに');
+        await capture('minimal');
+        await buttons.last().click();
+        await status('초안 적용 완료').waitFor();
+        await status('수정안 적용 가능').waitFor();
+        assert.ok((await page.locator('#contentKo').innerText()).includes(booking.before));
+        const draft=await page.locator('#contentJa').innerText();
+        assert.ok(draft.includes(jaRow.after)&&draft.includes('10人以上'));
+      }
+      assert.equal(fixture.checks,0);assert.equal(fixture.prepares,0);
+      assert.deepEqual(errors,[]);assert.deepEqual(writes,[]);
+      console.log('PASS '+width+'px persisted '+fixture.variant+' bilingual booking issue and isolated draft');
+      return;
+    }
+    assert.equal(await fact.locator('p[lang="ja"] mark').count(),0);
+    await fact.getByText('자동 적용할 수 없는 이유',{exact:true}).click();
+    await fact.getByText(/기존 조건과 적용 범위가/).waitFor();
+    assert.ok(!(await fact.innerText()).includes('기존 우선순위'));
     assert.deepEqual(await fact.locator('blockquote').allTextContents(),[booking.quote]);
     assert.ok((await fact.locator('del').allTextContents()).join('').includes('개인별로'));
     assert.ok(await fact.locator('ins').count()>0);
     const beforeText=fact.getByText('현재 문장',{exact:true}).locator('..').locator('p').last();
     const afterText=fact.getByText('수정안',{exact:true}).locator('..').locator('p').last();
     assert.equal(await beforeText.textContent(),booking.before);
-    assert.equal(await afterText.textContent(),booking.after);
+    assert.equal(await afterText.textContent(),booking.after.replace('\\\n','\n'));
     const old=await beforeText.boundingBox(),next=await afterText.boundingBox();
     assert.ok(width===360?next.y>old.y+old.height:next.x>old.x&&Math.abs(old.y-next.y)<1);
     const apply=fact.getByRole('button',{name:'수정안 초안에 적용'});

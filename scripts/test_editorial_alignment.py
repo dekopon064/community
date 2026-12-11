@@ -227,6 +227,38 @@ class EditorialTests(unittest.TestCase):
         self.assertIn('합성 생성 당시 기준',client.calls[0]['instructions'])
         self.assertNotIn('archivedEditorialRules',client.calls[0]['input'][0]['content'])
 
+    def test_minimal_bilingual_edit_and_protected_conditions(self):
+        p=booking_packet()
+        ko,ja=p['fixes']
+        def check(row,source=p['source']):
+            return self.review(p['content'],[row],source=source)[0]
+        for row in [ko,ja]:
+            self.assertEqual(check(row),row)
+            confirmed=self.review(p['content'],[row],{'confirmed':{'conditions':['한 사람씩 신청해야 합니다.']}},p['source'])[0]
+            self.assertEqual(confirmed['guard']['code'],'booking_unit')
+            unrelated='일반 단체도 동일한 요금으로 예약합니다.'
+            self.assertEqual(check(dict(row,quote=unrelated),unrelated)['guard']['code'],'booking_unit')
+            for condition in ['참가자 각자 예약해야 합니다.', '대표자가 예약해야 합니다.']:
+                refused=check(row,p['source']+'\n'+condition)
+                self.assertEqual(refused['guard']['code'],'booking_unit')
+                self.assertFalse(refused['after'])
+        for term,code in [('予約者優先で、','priority'),('当日','same_day'),('残りの定員分のみ','remaining'),
+                          ('のみ','remaining'),('事前','prebook')]:
+            unsafe=ja['after'].replace(term,'')
+            result=check(dict(ja,after=unsafe))
+            self.assertEqual(result['guard'],dict(operation='replace',assessment='fact',code=code,focus='個人ごとに'))
+            self.assertNotIn(unsafe,json.dumps(result,ensure_ascii=False))
+            self.assertEqual((result['operation'],result['after']),('manual',''))
+        for reason in ['‘없는 표현’','‘当日’ ‘予約者優先’','위치를 알 수 없음']:
+            self.assertNotIn('focus',check(dict(ja,reason=reason,after=unsafe))['guard'])
+        old='日曜の入場は各自で予約し、予約者優先で残席のみ当日参加できます。'
+        source='일요일은 성인과 같은 방식으로 별관 방문을 예약합니다.'
+        row=dict(ja,quote=source,before=old,after=old.replace('各自で',''),reason='‘各自で’는 예약 단위를 바꿉니다.')
+        self.assertEqual(self.review({'contentJa':old},[row],source=source),[row])
+        repeated=self.review({'contentJa':old+old},[row],source=source)[0]
+        self.assertEqual(repeated['guard']['code'],'location_multiple')
+        self.assertNotIn('focus',repeated['guard'])
+
     def test_actual_composed_quality_request(self):
         from test_ingest_ai_chatgpt_plan import streamed, verified_session
         from test_ingest_ai_openai import response
@@ -240,6 +272,7 @@ class EditorialTests(unittest.TestCase):
             self.assertEqual(quality_rows(lambda:model,QUOTE,{'sourceName':src},content,{}),[])
             request,=client.calls
             self.assertIn(scope,request['instructions'])
+            self.assertIn('잘못된 표현만 최소 범위로 변경',request['instructions'])
             self.assertIn('표현 정리만을 위한 직접 편집 요청은 생략',request['instructions'])
             self.assertNotIn(SEOUL_SCHEDULE_DISPLAY_RULES,request['instructions'])
             self.assertNotIn(MYSEOUL_FEE_RULES,request['instructions'])
@@ -282,7 +315,28 @@ def workload_packet(case):
     return p
 
 
+def booking_packet(unsafe=False):
+    source=('전시 해설은 사전 예약이 우선이며, 잔여 인원에 한해 현장 참여가 가능합니다.\n'
+            '단체용 전시 해설은 제공되지 않습니다. 일반 단체가 해설을 원할 경우, 개인 관람객과 동일하게 서울시 공공서비스예약을 통해 사전 예약해 주시기 바랍니다.')
+    ko='한국어 해설은 서울시 공공서비스예약에서 개인별로 사전 예약하며, 예약자 우선으로 잔여 인원만 현장 참여할 수 있습니다.'
+    ja='韓国語の解説はソウル市公共サービス予約で個人ごとに事前予約し、予約者優先で、残りの定員分のみ当日参加できます。'
+    packet=group_packet()
+    packet['content'].update(contentKo='[신청 방법]\n'+ko+'\n'+CONTACT,contentJa='[申請方法]\n'+ja+'\n'+JA_CONTACT)
+    packet['source']=source+'\n'+CONTACT
+    packet['fixes']=[]
+    for field,before,unit in [('contentKo',ko,'개인별로 '),('contentJa',ja,'個人ごとに')]:
+        after=before.replace(unit,'')
+        if unsafe and field=='contentJa':
+            after=after.replace('予約者優先で、','')
+        row=result_row(field,before,after,source,key='guidedbooking',comparison='summary_change',operation='replace')
+        row['reason']=f'‘{unit.strip()}’는 한 명씩 예약해야 한다는 뜻으로 읽힙니다. 원문은 개인과 단체의 예약 경로가 같다고 안내합니다.'
+        packet['fixes'].append(row)
+    return packet
+
+
 def safety_packet(case):
+    if case in ('booking','blocked'):
+        return booking_packet(case=='blocked')
     if case in ('workshop','museum'):
         return workload_packet(case)
     if case=='split':
@@ -852,7 +906,15 @@ def worker_fixture(sql,case=None):
     if case:
         entry=next(r for r in sql('select public.quality_batch_catalog()',[]) if r['id']==candidate)
         assert entry['fact']==(case not in ('capacity','exhibit','limits','museum')) and models==['candidate_quality'],result
-        assert [r.get('operation') for r in result]=={'workshop':['relocate']*3+['insert_after','relocate','insert_after','replace'],'museum':['replace']*2,'limits':[],'split':['relocate']*3+['insert_after','relocate','insert_after']+['relocate']*2,'craft':['relocate']*3+['insert_after','relocate','insert_after']+['relocate']*2,'exhibit':['replace']*2,'empty':['manual']*4,'move':['relocate']*2,'capacity':['replace']*2,'scope':['relocate']*3+['insert_after','relocate','insert_after']+['relocate']*2}[case],result
+        if case in ('booking','blocked'):
+            ko,ja=result
+            assert ko['after']==ko['before'].replace('개인별로 ','')
+            if case=='blocked':
+                assert not ja['after'] and ja['guard']['focus']=='個人ごとに' and ja['guard']['code']=='priority'
+            else:
+                assert ja['after']==ja['before'].replace('個人ごとに','')
+        else:
+            assert [r.get('operation') for r in result]=={'workshop':['relocate']*3+['insert_after','relocate','insert_after','replace'],'museum':['replace']*2,'limits':[],'split':['relocate']*3+['insert_after','relocate','insert_after']+['relocate']*2,'craft':['relocate']*3+['insert_after','relocate','insert_after']+['relocate']*2,'exhibit':['replace']*2,'empty':['manual']*4,'move':['relocate']*2,'capacity':['replace']*2,'scope':['relocate']*3+['insert_after','relocate','insert_after']+['relocate']*2}[case],result
         assert sql('select candidate from public.fixture where id=$1',[candidate])==detail
         if case=='limits':
             assert result==[] and not any(entry[k] for k in ('style','manual','fact'))
@@ -1042,5 +1104,5 @@ if __name__=='__main__' and '--sql-fixture' in sys.argv:
             raise RuntimeError(reply['error'])
         return reply.get('value')
     receipt=worker_fixture(query)
-    receipt['safety']={case:worker_fixture(query,case) for case in ('empty','move','capacity','scope','craft','exhibit','split','limits','workshop','museum')}
+    receipt['safety']={case:worker_fixture(query,case) for case in ('empty','move','capacity','scope','craft','exhibit','split','limits','workshop','museum','booking','blocked')}
     print(json.dumps({'receipt':receipt}),flush=True)

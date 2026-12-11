@@ -288,7 +288,7 @@ async function checkSafety(browser,width){
    await titles.first().click();
    assert.match(await titles.first().innerText(),/빈 수정안/);
    const facts=page.getByRole('region',{name:'사실 수정 필요 1건',exact:true});
-   await facts.getByText('직접 편집',{exact:true}).first().waitFor();
+   await facts.getByText('직접 편집 필요',{exact:true}).first().waitFor();
    const apply=facts.getByRole('button',{name:'수정안 초안에 적용'});
    assert.equal(await apply.count(),0);
    await facts.getByText('자동 적용할 수 없는 이유',{exact:true}).first().click();
@@ -440,7 +440,8 @@ async function checkEditorial(browser,width){
    const first=page.getByRole('complementary').getByRole('button',{name:/^\[합성\]/}).first();
    assert.ok((await first.innerText()).includes('단체 해설 예약 조건')); await first.click();
    const group=page.getByRole('region',{name:'사실 수정 필요 1건',exact:true});
-   await group.getByText('한국어 요약에서 누락 · 한·일 보완').waitFor();
+   await group.getByText('발생 단계 · 한국어 요약에서 누락').waitFor();
+   await group.getByText('한·일 공통 문제',{exact:true}).waitFor();
    const apply=group.getByRole('button',{name:'수정안 초안에 적용'});
    assert.equal(await apply.count(),2);
    assert.equal(await group.locator('blockquote').filter({hasText:receipt.result[0].quote}).count(),1);
@@ -658,7 +659,8 @@ async function checkManualQuality(browser,width){
 }
 
 if(editorialPreview||batchPreview||process.argv.includes('--preview')||schedulePreview||retryPreview||qualityPreview){
- const manual=readingPreview?reviewExample(batchFixture(),origin):safetyPreview?safetyFixture(await editorialReceipt()):(editorialPreview||batchPreview)?batchFixture(editorialPreview?await editorialReceipt():null,recheckPreview,partialPreview):qualityPreview?manualQualityFixture():null;
+ const example=readingPreview&&process.argv.includes('--booking-example')?(await editorialReceipt()).safety[process.argv.includes('--minimal')?'booking':'blocked']:null;
+ const manual=readingPreview?reviewExample(batchFixture(),origin,example):safetyPreview?safetyFixture(await editorialReceipt()):(editorialPreview||batchPreview)?batchFixture(editorialPreview?await editorialReceipt():null,recheckPreview,partialPreview):qualityPreview?manualQualityFixture():null;
  const historical=schedulePreview?historicalFixture(true):null;
  const retry=retryPreview?mixedRetryFixture(assistanceRequest):null;
  const server=createServer(async(req,res)=>{
@@ -747,6 +749,13 @@ if(editorialPreview||batchPreview||process.argv.includes('--preview')||scheduleP
  try{
  if(process.argv.includes('--reading-only')||process.argv.includes('--editorial-test')){
    for(const width of [1280,360])await checkReviewExample(browser,width,reviewExample(batchFixture(),origin),origin,respond);
+   if(process.argv.includes('--editorial-test')||process.argv.includes('--booking-example')){
+     const {safety}=await editorialReceipt();
+     for(const width of [1280,360])for(const record of [safety.blocked,safety.booking]){
+       assert.ok(record);
+       await checkReviewExample(browser,width,reviewExample(batchFixture(),origin,record),origin,respond);
+     }
+   }
  }
  if(!process.argv.includes('--reading-only')){
  if(process.argv.includes('--editorial-test')||process.argv.includes('--safety-only'))for(const width of [1280,360])await checkSafety(browser,width);

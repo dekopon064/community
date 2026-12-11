@@ -9,7 +9,8 @@ import {workerSources} from '@/app/lib/pc-worker/contracts';
 import {editAt} from './SeoulCandidateFindings';
 import {readEditor} from '@/app/lib/review/body-editor';
 import {primaryButton,secondaryButton} from './ReviewEditors';
-import {ChangePreview,CheckedPassage,IssueIntro} from './QualityComparison';
+import {restoreSelection} from '@/app/lib/review/body-editor-dom';
+import {ChangePreview,CheckedPassage,IssueIntro,ManualPassage,verifiedFocus} from './QualityComparison';
 
 const endpoint='/api/admin/review-assistance';
 async function request(path:string,init?:RequestInit){
@@ -126,10 +127,16 @@ const checks:Record<string,string>={
   cancellation:'취소 가능성이 확정적인 취소로 바뀌거나 조건이 사라질 수 있습니다.',
   obligation:'보호자·필수·권장 등 적용 조건이 유지되는지 확인하세요.',
   scope:'기존 조건과 적용 범위가 그대로 유지되는지 자동으로 확인하지 못했습니다.',
+  priority:'수정안에서 기존 우선순위 표현을 확인하지 못했습니다. 누구에게 우선권이 있는지 유지하세요.',
+  remaining:'수정안에서 잔여 인원이나 참여 범위를 제한하는 표현을 확인하지 못했습니다.',
+  same_day:'수정안에서 당일 조건을 확인하지 못했습니다.',
+  walk_in:'수정안에서 현장 조건을 확인하지 못했습니다.',
+  prebook:'수정안에서 사전 신청·예약 조건을 확인하지 못했습니다.',
+  booking_unit:'원문을 근거로 신청 단위만 안전하게 바꿀 수 있는지 확인하지 못했습니다.',
   evidence:'원문에서 사실 관계를 먼저 확인해야 합니다.',
 };
 const operationNames:Record<string,string>={manual:'직접 확인',move_from:'이동할 행',move_to:'이동할 위치',move_target:'목적지 지정',replace:'교체',insert_after:'추가',qualify:'조건 보완',delete_duplicate:'중복 정리'};
-type Finding={guard?:{code:string;previous?:number;proposed?:number;operation:string;assessment:keyof typeof priorities};operation?:string;kind:'fact'|'evidence'|'style';issueKey?:string;comparison?:string;field:keyof CandidateContent;section:string;before:string;after:string;quote:string;reason:string};
+type Finding={guard?:{code:string;focus?:string;previous?:number;proposed?:number;operation:string;assessment:keyof typeof priorities};operation?:string;kind:'fact'|'evidence'|'style';issueKey?:string;comparison?:string;field:keyof CandidateContent;section:string;before:string;after:string;quote:string;reason:string};
 function validSuggestion(f:Finding,value:string){
   if(f.guard||typeof value!=='string'||typeof f.after!=='string'||f.kind==='evidence'||!f.before?.trim()||value.indexOf(f.before)<0||value.indexOf(f.before)!==value.lastIndexOf(f.before))return false;
   if(f.operation==='relocate'&&(!f.after.trim()||!editsFor(value,f).length))return false;
@@ -294,7 +301,7 @@ function TranslationFinding({finding,id,version,saved,content,change,locked,last
   </li>;
 }
 const comparisonLabels:Record<string,string>={
-  summary_omission:'한국어 요약에서 누락 · 한·일 보완',summary_change:'한국어 요약에서 변경',
+  summary_omission:'한국어 요약에서 누락',summary_change:'한국어 요약에서 변경',
   translation_change:'일본어 번역에서 변경',
 };
 const priorities={fact:'사실 수정 필요',evidence:'원문 근거 확인 필요',style:'선택적 표현 개선'} as const;
@@ -318,7 +325,7 @@ function groupFindings(result:(Finding|TranslationCheck)[],saved:CandidateConten
   return [...groups.entries()];
 }
 
-function EditorialFinding({finding:f,showReason,id,version,saved,content,change,locked,lastRun,applied,record}:EditableDraft&{finding:Finding;showReason:boolean;applied:Finding[];record:(f:Finding)=>void}){
+function EditorialFinding({finding:f,shared,showReason,id,version,saved,content,change,locked,lastRun,applied,record}:EditableDraft&{finding:Finding;shared:boolean;showReason:boolean;applied:Finding[];record:(f:Finding)=>void}){
   const [kept,keep]=useState(false),[notice,setNotice]=useState('');
   const live=useRef<EditableDraft|null>(null),pending=useRef(false);
   useLayoutEffect(()=>{live.current={id,version,saved,content,change,locked};return ()=>{live.current=null;};},[id,version,saved,content,change,locked]);
@@ -340,7 +347,10 @@ function EditorialFinding({finding:f,showReason,id,version,saved,content,change,
     finally{pending.current=false;}
   }
   const applicable=validSuggestion(f,saved[f.field]);
-  const conflict=applicable&&!notice&&!qualityPatch(saved,content,f,applied);
+  const focus=verifiedFocus(f,saved[f.field]);
+  const sameEdit=(row:Finding)=>row.field===f.field&&row.before===f.before&&row.after===f.after&&row.operation===f.operation;
+  const used=applied.some(sameEdit)&&composeDraft(saved[f.field],applied.filter(row=>row.field===f.field))===content[f.field];
+  const conflict=applicable&&!used&&!qualityPatch(saved,content,f,applied);
   const move=applicable&&f.operation==='relocate'?editsFor(saved[f.field],f):[];
   function editFinding(){
     if(f.before&&content[f.field].split(f.before).length===2){
@@ -348,10 +358,17 @@ function EditorialFinding({finding:f,showReason,id,version,saved,content,change,
       if(f.field==='contentKo'||f.field==='contentJa'){
         const body=content[f.field],start=body.indexOf(f.before),end=start+f.before.length;
         const model=readEditor(body,f.field==='contentKo'?'ko':'ja');
-        const leaf=model.leaves
-          .find(l=>l.start<end&&l.end>start);
+        const at=focus?start+f.before.indexOf(focus):start;
+        const leaf=model.leaves.find(l=>l.start<=at&&l.end>at)??model.leaves.find(l=>l.start<end&&l.end>start);
         const target=leaf&&document.getElementById(f.field)?.querySelector<HTMLElement>('[data-editor-leaf="'+leaf.id+'"]');
-        if(target){target.focus();target.scrollIntoView({block:'center'});return;}
+        if(target){
+          const text=target.innerText,index=text.indexOf(focus);
+          if(focus&&index>=0&&index===text.lastIndexOf(focus))restoreSelection(target,index,index+focus.length);
+          else target.focus();
+          target.scrollIntoView({block:'center'});return;
+        }
+        const area=document.getElementById(f.field)?.querySelector('textarea');
+        if(focus&&area&&area.value===body){area.focus();area.setSelectionRange(at,at+focus.length);area.scrollIntoView({block:'center'});return;}
       }
       editAt(f.field,f.before);
       return;
@@ -371,14 +388,16 @@ function EditorialFinding({finding:f,showReason,id,version,saved,content,change,
   const lang=f.field.endsWith('Ko')?'ko':'ja';
   const verify=f.kind==='evidence';
   const manual=!applicable&&!verify&&f.guard?.code!=='covered';
-  const used=notice==='초안에 적용했습니다.' && content[f.field]!==saved[f.field];
+  const guidance=manual&&!!f.before&&!f.before.includes('|');
+  const state=used?'초안 적용 완료':kept?'현재 문구 유지':verify?'원문 확인 필요':conflict?'초안 확인 필요':
+    manual?'직접 편집 필요':applicable?'수정안 적용 가능':'기존 문구 확인';
   return <div className="min-w-0 space-y-2 border-t border-info-rule pt-3">
     <div className="flex flex-wrap items-baseline gap-x-3">
       <h6 className="font-bold">{lang==='ko'?'한국어':'일본어'} · {f.section}</h6>
-      {manual&&<span className="text-sm font-semibold text-info-status">직접 편집</span>}
+      <span className={'text-sm font-semibold '+(manual&&!kept||conflict?'text-info-status':used?'text-emerald-800':'text-info-body')}>{state}</span>
     </div>
-    {showReason&&<p className="break-keep text-sm leading-6 text-info-body">{f.reason}</p>}
-    {move.length?<MovePreview parts={move}/>:applicable&&f.operation!=='delete_duplicate'
+    {showReason&&!guidance&&<p className="break-keep text-sm leading-6 text-info-body">{f.reason}</p>}
+    {guidance?<ManualPassage note={f} lang={lang} focus={focus} shared={shared}/>:move.length?<MovePreview parts={move}/>:applicable&&f.operation!=='delete_duplicate'
       ?<ChangePreview before={f.before} after={f.after} lang={lang}/>
       :<>{f.before&&<CheckedPassage body={saved[f.field]} note={f} lang={lang}/>}
         {applicable&&<p>제안 · 바로 옆에 같은 내용이 있는 중복 행 한 줄 삭제</p>}</>}
@@ -397,7 +416,7 @@ function EditorialFinding({finding:f,showReason,id,version,saved,content,change,
       <button type="button" className="min-h-11 text-info-body underline underline-offset-4 aria-pressed:font-bold" disabled={locked||used} aria-pressed={kept} onClick={()=>keep(!kept)}>{kept?'현재 문구 유지 선택됨':'현재 문구 유지'}</button>
     </div>
     {kept&&<p className="text-sm text-info-muted" role="status">이 화면에서만 유지됩니다. 저장된 내용은 바뀌지 않습니다.</p>}
-    {notice&&<p role="status">{notice}</p>}
+    {notice&&(used||notice!=='초안에 적용했습니다.')&&<p role="status">{notice}</p>}
   </div>;
 }
 
@@ -464,11 +483,12 @@ export function CandidateQuality({source,id,version,saved,content,change,locked,
         const title=priorities[kind]+' '+items.length+'건';
         const body=items.map(([key,group])=>{
           const notes=group.rows.filter((row):row is Finding=>row.kind!=='translation');
+          const shared=notes.some(f=>f.field.endsWith('Ko'))&&notes.some(f=>f.field.endsWith('Ja'));
           return <article key={(response.lastRun??'')+key} className="@container min-w-0 space-y-3 border-b border-info-rule py-4 wrap-anywhere">
-            {notes.length>0&&<IssueIntro notes={notes} label={group.label} verify={kind==='evidence'} source={source}/>}
+            {notes.length>0&&<IssueIntro notes={notes} shared={shared} label={group.label} verify={kind==='evidence'} source={source}/>}
             <div className={kind==='evidence'&&notes.length===2?'grid gap-4 @2xl:grid-cols-2':'space-y-4'}>
               {group.rows.map((f,i)=>f.kind==='translation'?<ul key={i}><li>한·일 번역 대조 결과</li><TranslationFinding finding={f} {...{id,version,saved,content,change}} locked={locked||!!response.pending} lastRun={response.lastRun}/></ul>:
-                <EditorialFinding key={i} finding={f} showReason={i>0&&f.reason!==notes[0].reason} applied={applied} record={record} {...{id,version,saved,content,change}} locked={locked||!!response.pending} lastRun={response.lastRun}/>)}
+                <EditorialFinding key={i} finding={f} shared={shared} showReason={i>0&&f.reason!==notes[0].reason} applied={applied} record={record} {...{id,version,saved,content,change}} locked={locked||!!response.pending} lastRun={response.lastRun}/>)}
             </div>
           </article>;
         });

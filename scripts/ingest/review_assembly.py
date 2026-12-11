@@ -58,6 +58,56 @@ def protected_difference(before,after):
     return 'scope'
 
 
+# A different reservation channel, unit, priority and availability limit are
+# independent conditions. A patch must not silently trade one for another.
+_BOOKING = re.compile(r'예약|신청|접수|予約|申(?:し)?込|受付')
+_UNIT = re.compile(r'개인별(?:로)?|각자|한\s*명씩|1인씩|개별(?:적으로)?|個人ごとに|個別に|各自で?|一人ずつ|1人ずつ|대표자(?:가)?|代表者(?:が)?')
+_ROUTE = re.compile(r'(?:와|과|처럼)\s*동일하게|(?:같은|동일한)\s*(?:예약\s*|신청\s*)?(?:방식|경로|절차|사이트)|と同様に|同じ(?:方法|手続)')
+_EXPLICIT_UNIT = re.compile(r'개인별|각자|한\s*(?:명|사람)씩|1인씩|개별|대표자|본인만|각\s*참가자|각각\s*(?:신청|예약)|個人ごと|個別|各自|一人ずつ|代表者')
+_TERMS = (
+    ('priority', r'우선|優先'),
+    ('remaining', r'(?:잔여|남은|빈)\s*(?:인원|자리|좌석|정원|석)|잔여분|残り(?:の)?(?:定員|席|枠|人数)|残席|空き(?:が|枠|席)'),
+    ('remaining', r'(?:인원|정원|자리|좌석|때|경우)만|한해|한하여|のみ|限り|限って'),
+    ('same_day', r'당일|当日'),
+    ('walk_in', r'현장|現地|会場'),
+    ('prebook', r'사전\s*(?:신청|예약)|事前(?:申込|予約)'),
+)
+
+
+def booking_guard(before, after, quote, evidence):
+    if not after or not _BOOKING.search(before+after):
+        return ''
+    for code,pattern in _TERMS:
+        if len(re.findall(pattern,before)) > len(re.findall(pattern,after)):
+            return code
+    # Restrict removal of a registration unit to a minimal edit grounded in
+    # an explicit comparison of booking routes, without contrary instructions.
+    old = list(_UNIT.finditer(before))
+    if [m[0] for m in old] == _UNIT.findall(after):
+        return ''
+    if (len(old)!=1 or re.search('대표자|代表者',old[0][0]) or
+            not any(_BOOKING.search(line) and _ROUTE.search(line) for line in re.split(r'[。.!?\n]',quote))):
+        return 'booking_unit'
+    if any(_EXPLICIT_UNIT.search(line) and _BOOKING.search(line) for text in evidence for line in text.splitlines()):
+        return 'booking_unit'
+    unit=old[0]
+    left,right=before[:unit.start()],before[unit.end():]
+    if after not in (left+right, left+right.removeprefix(' ')):
+        return 'booking_unit'
+    return ''
+
+
+def is_booking_unit(phrase, before):
+    return _UNIT.fullmatch(phrase) and _BOOKING.search(before)
+
+
+def review_focus(reason, before):
+    """Keep only one locally verified phrase from the candidate, never proposed prose."""
+    phrases={p for p in re.findall(r'[‘「“]([^’」”\n]{2,42})[’」”]',reason)
+             if p.strip()==p and 0<=before.find(p)==before.rfind(p) and p!=before}
+    return next(iter(phrases)) if len(phrases)==1 else ''
+
+
 def coverage(row,content):
     """Only downgrade repetition of a grounded, positively described viewing activity."""
     if row.get('comparison')!='summary_omission' or row.get('basis')!='source':

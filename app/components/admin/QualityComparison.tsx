@@ -16,23 +16,54 @@ function Marked({text, reason}: {text: string; reason: string}) {
     ? <mark key={i} className="bg-amber-100 font-bold text-amber-950">{part}</mark> : part);
 }
 
-type Note = {section:string; before:string; reason:string; quote:string; field:string};
-export function IssueIntro({notes, label, verify, source}: {
-  notes: Note[]; label?: string; verify: boolean; source?: string | null;
+type Note = {section:string; before:string; reason:string; quote:string; field:string; guard?:{focus?:string;code:string}};
+const displayText=(value:string)=>value.replace(/\\(?=\r?\n)/g,'');
+
+// Older diagnostics recorded only a guard, not which words were disputed.
+// Do not infer a Japanese expression from the Korean text or a rejected edit.
+export function verifiedFocus(note:Note,body:string){
+  const word=note.guard?.focus;
+  if(!word||typeof word!=='string'||word.length>42||!word.trim()||!note.before||
+     body.indexOf(note.before)<0||body.indexOf(note.before)!==body.lastIndexOf(note.before)||
+     note.before.indexOf(word)<0||note.before.indexOf(word)!==note.before.lastIndexOf(word))return '';
+  return word;
+}
+
+export function ManualPassage({note,lang,focus,shared}:{note:Note;lang:string;focus:string;shared:boolean}){
+  const at=focus?note.before.indexOf(focus):-1;
+  const missing=!focus&&note.guard?.code==='scope';
+  return <div className="grid gap-3 @2xl:grid-cols-2 @2xl:gap-7">
+    <div className="min-w-0">
+      <p className="mb-1 text-sm font-semibold text-info-body">점검한 문장</p>
+      <p lang={lang} className="whitespace-pre-wrap leading-7">{at<0?displayText(note.before):<>
+        {displayText(note.before.slice(0,at))}<mark className="bg-amber-100 font-bold text-amber-950">{focus}</mark>{displayText(note.before.slice(at+focus.length))}
+      </>}</p>
+    </div>
+    <div className="min-w-0">
+      <p className="mb-1 text-sm font-semibold text-info-body">수정 방향</p>
+      <p className="break-keep leading-7">{missing
+        ?(shared?'위 공통 근거와 대조해 같은 조건으로 읽히도록 고쳐 주세요.':'원문과 대조해 차이가 있는 부분만 고쳐 주세요.')
+        :note.reason}</p>
+      {!focus&&<p className="mt-1 text-sm leading-6 text-info-muted">점검 기록에서 문제 표현을 한 곳으로 특정할 수 없습니다.</p>}
+    </div>
+  </div>;
+}
+export function IssueIntro({notes, shared, label, verify, source}: {
+  notes: Note[]; shared:boolean; label?: string; verify: boolean; source?: string | null;
 }) {
   const first = notes[0];
-  const both = notes.some(n=>n.field.endsWith('Ko')) && notes.some(n=>n.field.endsWith('Ja'));
   const focus = [...new Set(mentioned(first.reason).filter(w=>first.before?.includes(w)))];
   const subject = focus.length && focus.length<=3 ? '‘'+focus.join(' · ')+'’' : '';
   const fold = !!first.quote && (first.quote.split('\n').length>3 || first.quote.length>240);
   const quote = <blockquote className="whitespace-pre-wrap border-l-2 border-info-rule pl-3 leading-6 text-info-body">
     <Marked text={first.quote} reason={first.reason}/>
   </blockquote>;
-  const caption=both?'한·일 공통 근거':'점검 근거';
+  const caption=shared?'한·일 공통 근거':'점검 근거';
   return <header className="space-y-2 break-keep">
     <div className="flex flex-wrap items-baseline gap-x-3 gap-y-1">
       <h5 className="text-lg font-bold">{first.section || '점검한 문구'}{subject && ' · '+subject}{verify && ' 확인'}</h5>
-      {label && <span className="text-sm text-info-muted">{label}</span>}
+      {shared&&<span className="text-sm font-semibold text-info-body">{verify?'한·일 공통 확인':label?'한·일 공통 문제':'한·일 공통 제안'}</span>}
+      {label && <span className="text-sm text-info-muted">발생 단계 · {label}</span>}
     </div>
     <p className="max-w-[80ch] leading-7"><Marked text={first.reason} reason={first.reason}/></p>
     <div className="flex flex-wrap items-center justify-between gap-x-3">
@@ -70,7 +101,7 @@ function changes(before:string,after:string,lang:string) {
 }
 
 export function ChangePreview({before,after,lang}: {before:string;after:string;lang:string}){
-  const [oldText,newText]=useMemo(()=>changes(before,after,lang),[before,after,lang]);
+  const [oldText,newText]=useMemo(()=>changes(displayText(before),displayText(after),lang),[before,after,lang]);
   return <div className="grid gap-4 @2xl:grid-cols-2 @2xl:gap-7">
     <div className="min-w-0">
       <p className="mb-1 text-sm font-semibold text-info-body">현재 문장</p>

@@ -21,6 +21,8 @@ alreadyChecked의 같은 필드·구절·검사 목적만 중복 검수에서 �
 field는 해당 언어와 필드, section은 구역명, before는 현재 필드에서 유일하게 식별되는 원문 그대로의 구절이다.
 누락은 고칠 문장에 연결한다. quote는 보존 원문 또는 확정 사실값의 짧은 연속 인용이다. 표현 개선만 제안하고 원문 인용이 필요 없으면 quote를 비운다.
 reason은 운영자가 읽을 한국어 설명, 각 언어를 독립 판정한다. fact는 인용 근거와 완성본의 구체적 차이 및 방문·신청에 미치는 영향을 reason에 적는다.
+한·일 공통 문제라도 각 언어의 reason에는 해당 before의 문제 표현 하나를 ‘ ’로 정확히 인용하고 수정 방향을 설명한다. 문제 위치가 불분명하면 추정하지 않는다.
+replace는 판단에 필요한 조건을 포함한 온전한 문장을 before로 잡고, after에서는 잘못된 표현만 최소 범위로 변경한다. 다른 구절·표기·줄바꿈은 그대로 둔다. 같은 예약 경로를 개별 신청 의무로 해석하지 않는다. 명시된 신청 단위, 사전 예약, 우선순위, 잔여 정원 제한, 당일·현장 참여 조건은 보존한다.
 개인·단체 등 대상별 정원이 맞고 표현상 별도 회차처럼 읽힐 가능성만 있으면 wording 또는 지적 없음. 별도 회차 예약 의무를 명시하거나 적용 단위·인원·권장과 필수를 바꾸면 fact. 원문으로 판정할 수 없으면 source_check.
 after는 그대로 적용할 완성 문구다. 수정 지시나 빈 replace 금지. 사실 수정이나 근거 확인에서 교체 문구가 불확실하면 manual과 빈 after를 사용한다.
 동일 절차의 연속 문장에 나뉜 기한·명의 등은 함께 대조한다. 다른 활동·요금·대상·예외를 합치지 않는다. 정확한 조건이 다른 구역에 온전히 남고 자격이나 의무에 오해가 없으면 단순 위치 정리는 style/wording이다. 참가 제외처럼 읽히는 단편이나 제한 범위 변경은 fact로 유지한다. 같은 행을 이미 정리하는 수정안이 있으면 이동을 중복 요청하지 않는다.
@@ -829,12 +831,13 @@ def quality_rows(model, source, facts, content, previous, *, editorial_rules=Non
             row['guard']=assembly.diagnostic(response_row,'cancellation')
             _manual(row)
         grade=assembly.grade_guard(before,row['after']) if row['after'] and operation=='replace' else ''
-        if (grade or _unsafe_edit(before,row['after']) or
+        booking=assembly.booking_guard(before,row['after'],matched,evidence) if operation=='replace' else ''
+        if (grade or booking or _unsafe_edit(before,row['after']) or
                 (comparison=='wording' and operation=='replace' and assembly.restriction_risk(before,row['after']))):
             if comparison:
-                row['guard']=assembly.diagnostic(response_row,grade or assembly.protected_difference(before,row['after']))
+                row['guard']=assembly.diagnostic(response_row,grade or booking or assembly.protected_difference(before,row['after']))
             row['after']=''
-            row['reason']='기존 조건이나 수치가 달라질 수 있어 해당 문장을 직접 확인해 주세요.'
+            row['reason']='원문에서 확인되는 조건을 유지하고 차이가 있는 부분만 고쳐 주세요.'
         if row['after'] and (re.findall(r'https?://[^\s)]+',before)!=re.findall(r'https?://[^\s)]+',row['after']) or (operation!='move_to' and before==row['after'])):
             if comparison:
                 row['guard']=assembly.diagnostic(response_row,'link')
@@ -882,6 +885,13 @@ def quality_rows(model, source, facts, content, previous, *, editorial_rules=Non
                   else 'empty' if not raw['after'].strip() else 'unchanged' if raw['before']==raw['after']
                   else 'scope')
             row['guard']=assembly.diagnostic(raw,code)
+        if (raw and row.get('operation')=='manual' and row['kind']=='fact' and row.get('guard')
+                and row['quote'] and row['before'] and row['before']==raw['before']):
+            focus=assembly.review_focus(raw['reason'],row['before'])
+            if focus:
+                row['guard']['focus']=focus
+                if assembly.is_booking_unit(focus,row['before']):
+                    row['reason']='예약 경로와 신청 단위를 구분해 주세요. 원문에 별도 신청 의무가 없다면 강조한 표현만 빼고, 우선순위와 현장 참여 조건은 유지하세요.'
     return sorted(verified,key=lambda row:('fact','evidence','style').index(row['kind']))
 
 def review_saved(db,result,context,output,previous):
