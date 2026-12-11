@@ -1,6 +1,6 @@
 'use client';
 import {failureDetail,failureLines} from '@/app/lib/pc-worker/failure-detail';
-import {useEffect,useLayoutEffect,useRef,useState} from 'react';
+import {useEffect,useId,useLayoutEffect,useRef,useState} from 'react';
 import type {CandidateContent} from '@/app/lib/review/contracts';
 import type {Offer} from '@/app/lib/review/assistance-facts';
 import {eventTopics,programTopics} from '@/app/lib/contentFilters';
@@ -8,7 +8,8 @@ import {categories} from '@/app/lib/review/presentation';
 import {workerSources} from '@/app/lib/pc-worker/contracts';
 import {editAt} from './SeoulCandidateFindings';
 import {readEditor} from '@/app/lib/review/body-editor';
-import {secondaryButton} from './ReviewEditors';
+import {primaryButton,secondaryButton} from './ReviewEditors';
+import {ChangePreview,CheckedPassage,IssueIntro} from './QualityComparison';
 
 const endpoint='/api/admin/review-assistance';
 async function request(path:string,init?:RequestInit){
@@ -297,6 +298,8 @@ const comparisonLabels:Record<string,string>={
   translation_change:'일본어 번역에서 변경',
 };
 const priorities={fact:'사실 수정 필요',evidence:'원문 근거 확인 필요',style:'선택적 표현 개선'} as const;
+const issueOrder=['fact','evidence','style'] as const;
+const jumpLabels={fact:'사실 수정',evidence:'원문 확인',style:'표현 개선'};
 
 function groupFindings(result:(Finding|TranslationCheck)[],saved:CandidateContent){
   const groups=new Map<string,{kind:keyof typeof priorities;label?:string;rows:(Finding|TranslationCheck)[]}>();
@@ -315,7 +318,7 @@ function groupFindings(result:(Finding|TranslationCheck)[],saved:CandidateConten
   return [...groups.entries()];
 }
 
-function EditorialFinding({finding:f,id,version,saved,content,change,locked,lastRun,applied,record}:EditableDraft&{finding:Finding;applied:Finding[];record:(f:Finding)=>void}){
+function EditorialFinding({finding:f,showReason,id,version,saved,content,change,locked,lastRun,applied,record}:EditableDraft&{finding:Finding;showReason:boolean;applied:Finding[];record:(f:Finding)=>void}){
   const [kept,keep]=useState(false),[notice,setNotice]=useState('');
   const live=useRef<EditableDraft|null>(null),pending=useRef(false);
   useLayoutEffect(()=>{live.current={id,version,saved,content,change,locked};return ()=>{live.current=null;};},[id,version,saved,content,change,locked]);
@@ -365,29 +368,44 @@ function EditorialFinding({finding:f,id,version,saved,content,change,locked,last
     }
     editAt(f.field,null);
   }
-  return <div className="my-3 space-y-1 break-words">
-    <p>{f.field.endsWith('Ko')?'한국어':'일본어'} · {f.section} · {f.reason}</p>
-    {f.quote&&<blockquote className="whitespace-pre-line">근거 · {f.quote}</blockquote>}{move.length?<MovePreview parts={move}/>:<>{f.before&&<p>검수한 문장 · {f.before}</p>}{applicable&&<p className="whitespace-pre-wrap">{f.operation==='delete_duplicate'?'제안 · 바로 옆에 같은 내용이 있는 중복 행 한 줄 삭제':f.operation==='relocate'?'제안 · 두 위치를 함께 수정합니다.\n'+f.after:'제안 · '+f.after}</p>}</>}
-    {f.guard&&checks[f.guard.code]&&<details className="text-sm">
-      <summary className="cursor-pointer py-3 font-semibold">수정안 확인이 필요한 이유</summary>
+  const lang=f.field.endsWith('Ko')?'ko':'ja';
+  const verify=f.kind==='evidence';
+  const manual=!applicable&&!verify&&f.guard?.code!=='covered';
+  const used=notice==='초안에 적용했습니다.' && content[f.field]!==saved[f.field];
+  return <div className="min-w-0 space-y-2 border-t border-info-rule pt-3">
+    <div className="flex flex-wrap items-baseline gap-x-3">
+      <h6 className="font-bold">{lang==='ko'?'한국어':'일본어'} · {f.section}</h6>
+      {manual&&<span className="text-sm font-semibold text-info-status">직접 편집</span>}
+    </div>
+    {showReason&&<p className="break-keep text-sm leading-6 text-info-body">{f.reason}</p>}
+    {move.length?<MovePreview parts={move}/>:applicable&&f.operation!=='delete_duplicate'
+      ?<ChangePreview before={f.before} after={f.after} lang={lang}/>
+      :<>{f.before&&<CheckedPassage body={saved[f.field]} note={f} lang={lang}/>}
+        {applicable&&<p>제안 · 바로 옆에 같은 내용이 있는 중복 행 한 줄 삭제</p>}</>}
+    {manual&&!f.guard&&<p className="text-sm text-info-status">자동 적용할 수 있는 수정안이 없습니다.</p>}
+    {f.guard&&checks[f.guard.code]&&(!verify||f.guard.code!=='evidence')&&<details className="text-sm text-info-body">
+      <summary className="cursor-pointer py-3 font-semibold">{manual?'자동 적용할 수 없는 이유':'수정안 확인이 필요한 이유'}</summary>
       <p>{checks[f.guard.code]}{['capacity_person','capacity_group'].includes(f.guard.code)
         &&Number.isInteger(f.guard.previous)&&Number.isInteger(f.guard.proposed)
         &&<> 기존 {f.guard.previous}명 → 제안 {f.guard.proposed}명</>}</p>
       <p>AI 판단 · {priorities[f.guard.assessment]} · {operationNames[f.guard.operation]} ({f.guard.code})</p>
     </details>}
     {conflict&&f.kind!=='style'&&<p role="status">현재 초안과 수정 위치가 겹치거나 편집값이 달라졌습니다. 해당 문장을 확인하세요.</p>}
-    {!applicable&&f.kind!=='evidence'&&f.guard?.code!=='covered'&&<p className="text-sm">자동 적용할 수 있는 수정안이 없습니다. 해당 내용을 직접 편집해 주세요.</p>}
-    <div className="flex flex-wrap gap-2">
-      {f.kind!=='style'&&<button type="button" className={secondaryButton} disabled={locked} onClick={editFinding}>{f.before?'해당 문장 편집':'해당 구역 편집'}</button>}
-      {applicable&&<button type="button" className={secondaryButton} disabled={locked||kept||!qualityPatch(saved,content,f,applied)} onClick={apply}>수정안 초안에 적용</button>}
-      {f.kind!=='evidence'&&<button type="button" className={secondaryButton} disabled={locked} aria-pressed={kept} onClick={()=>keep(!kept)}>{kept?'현재 문구 유지 선택됨':'현재 문구 유지'}</button>}
-    </div>{notice&&<p role="status">{notice}</p>}
+    <div className="flex flex-wrap items-center gap-x-3 gap-y-1 text-sm">
+      {applicable&&<button type="button" className={primaryButton+' w-full @sm:w-auto'} disabled={locked||kept||!qualityPatch(saved,content,f,applied)} onClick={apply}>수정안 초안에 적용</button>}
+      {f.kind!=='style'&&<button type="button" className={manual?secondaryButton:'min-h-11 font-semibold underline underline-offset-4'} disabled={locked} onClick={editFinding}>{f.before?'해당 문장 편집':'해당 구역 편집'}</button>}
+      <button type="button" className="min-h-11 text-info-body underline underline-offset-4 aria-pressed:font-bold" disabled={locked||used} aria-pressed={kept} onClick={()=>keep(!kept)}>{kept?'현재 문구 유지 선택됨':'현재 문구 유지'}</button>
+    </div>
+    {kept&&<p className="text-sm text-info-muted" role="status">이 화면에서만 유지됩니다. 저장된 내용은 바뀌지 않습니다.</p>}
+    {notice&&<p role="status">{notice}</p>}
   </div>;
 }
 
-export function CandidateQuality({id,version,saved,content,change,locked,retry}:{retry?:(run:string)=>void;id:string;version:string;saved:CandidateContent;content:CandidateContent;change:(c:CandidateContent)=>void;locked:boolean}){
+export function CandidateQuality({source,id,version,saved,content,change,locked,retry}:{source?:string|null;retry?:(run:string)=>void;id:string;version:string;saved:CandidateContent;content:CandidateContent;change:(c:CandidateContent)=>void;locked:boolean}){
   const {response,loaded,error,reload}=useAdvice<Finding|TranslationCheck>('quality',id,version);
   const groups=groupFindings(response?.result??[],saved);
+  const panelId=useId();
+  const sections=issueOrder.map(kind=>({kind,items:groups.filter(([,g])=>g.kind===kind)})).filter(s=>s.items.length);
   const stamp=JSON.stringify([id,version,response?.lastRun]);
   const [history,setHistory]=useState<{stamp:string;rows:Finding[]}>({stamp:'',rows:[]});
   const applied=history.stamp===stamp?history.rows:[];
@@ -413,34 +431,52 @@ export function CandidateQuality({id,version,saved,content,change,locked,retry}:
     finally{retrying.current=false;reload();}
   }
   return <section tabIndex={-1} aria-label="후보 품질 검수" className="my-5 space-y-3 border-y py-4">
-    <h3 className="font-semibold">후보 품질 검수</h3>
+    <div className="flex flex-wrap items-baseline justify-between gap-x-4 gap-y-1">
+    <h3 className="text-lg font-bold">후보 품질 검수</h3>
     {response?.result?<p role="status">{error?'최신 점검 기록 조회 실패':response.pending?'재점검 진행 중 또는 결과 확인 필요 · 기존 결과 유지':response.qualityFailure?'재점검 실패 · 기존 결과 유지':'AI 점검 완료'}</p>:<p role="status">{error?'품질 검수 기록 조회 실패':!loaded?'품질 검수 기록 조회 중':response?.startAllowed?'후보 생성 완료 · AI 점검 전':'후보 생성 완료 · 현재 버전 품질 검수 미완료'}</p>}
+    </div>
+    {sections.length>1&&<nav aria-label="점검 결과 바로가기" className="flex flex-wrap gap-x-4 text-sm font-semibold">
+      {sections.map(({kind,items})=><button key={kind} type="button" aria-controls={panelId+kind} className="min-h-11 underline underline-offset-4" onClick={()=>{
+        const target=document.getElementById(panelId+kind);
+        if(target instanceof HTMLDetailsElement)target.open=true;
+        target?.focus({preventScroll:true});
+        target?.scrollIntoView({block:'start'});
+      }}>{jumpLabels[kind]} {items.length}건</button>)}
+    </nav>}
       {response?.qualityFailure&&<p>{response.qualityFailure==='unanchored_quality_review'?'검수 제안과 원문 인용이 일치하지 않습니다.':response.qualityFailure==='invalid_review'?'검수 응답 형식을 확인해 주세요.':response.qualityFailure==='provider_stop'?'PC 실행기의 인증과 사용량 한도를 확인하세요.':'검수에 필요한 원문 근거를 확인해 주세요.'}</p>}
       {loaded&&!error&&!response&&<p>현재 후보 버전의 점검에 필요한 원문·확정 사실 기록을 확인할 수 없습니다.</p>}
       {canRequest&&dirty&&<p>편집 중인 내용을 비공개 저장한 뒤 해당 버전을 점검하세요.</p>}
       {!response?.result&&response?.started&&!response.qualityFailure&&!response.legacyRecovery&&<p>검수 시작 기록이 있고 완료 결과가 없습니다. 최신 기록을 확인하세요.</p>}
       {response?.legacyRecovery&&<p>이전 검수는 결과 불명으로 기록돼 있습니다. 이전 실행 종료가 확인되어 이 후보의 품질 검수만 한 번 요청할 수 있습니다.</p>}
-      {response?.result&&canRequest&&!dirty&&<p className="text-sm">저장된 한·일 후보를 최신 기준으로 다시 점검합니다. 새 결과가 저장될 때까지 기존 결과는 유지됩니다.</p>}
+      {response?.result&&canRequest&&!dirty&&retry&&<p className="text-sm text-info-muted">재점검 결과가 저장될 때까지 기존 결과를 유지합니다.</p>}
       {response?.result&&!response.pending&&!error&&!canRequest&&<p>현재 후보 버전과 원문·확정 사실을 확인해 주세요. 재점검할 수 없는 상태입니다.</p>}
-      {canRequest&&!retry&&<p>관리자 화면 상단에서 PC 실행기 연결과 진행 중인 작업을 확인하세요.</p>}
-      {canRequest&&<button type="button" className={secondaryButton} disabled={locked||!retry||dirty} onClick={retryReview}>{response?.startAllowed?'이 후보 AI 점검':response?.result?'이 후보 AI 다시 점검':response?.legacyRecovery?'품질 검수 1회 다시 요청':'품질 검수만 다시 실행'}</button>}
-      <button type="button" className={secondaryButton} onClick={reload}>검수 결과 다시 확인</button>
+      {canRequest&&!retry&&<p className="text-sm text-info-muted">AI 점검을 실행하려면 상단에서 PC 연결과 작업 상태를 확인하세요.</p>}
+      <div className="flex flex-wrap items-center gap-2 text-sm">
+        {canRequest&&<button type="button" className={secondaryButton} disabled={locked||!retry||dirty} onClick={retryReview}>{response?.startAllowed?'이 후보 AI 점검':response?.result?'이 후보 AI 다시 점검':response?.legacyRecovery?'품질 검수 1회 다시 요청':'품질 검수만 다시 실행'}</button>}
+        <button type="button" className="min-h-11 px-2 font-semibold underline underline-offset-4" onClick={reload}>검수 결과 다시 확인</button>
+      </div>
       {retryNotice&&<p role="status">{retryNotice}</p>}
       {response?.result&&<>
       {!groups.length&&<p>{response.pending||response.qualityFailure?'기존 결과 · 지적 없음':'점검 완료 · 지적 없음'}</p>}
       {groups.length>0&&groups.every(([,group])=>group.kind==='evidence')&&
         <p>적용 가능한 수정안 0건 · 원문 근거를 확인해 주세요.</p>}
-      {(['fact','evidence','style'] as const).map(kind=>{
-        const items=groups.filter(([,g])=>g.kind===kind);
-        if(!items.length)return null;
+      {sections.map(({kind,items})=>{
         const title=priorities[kind]+' '+items.length+'건';
-        const body=items.map(([key,group])=><article key={(response.lastRun??'')+key} className="my-3 border-t pt-2">
-          {group.label&&<h5 className="font-semibold">{group.label}</h5>}
-          {group.rows.map((f,i)=>f.kind==='translation'?<ul key={i}><li>한·일 번역 대조 결과</li><TranslationFinding finding={f} {...{id,version,saved,content,change}} locked={locked||!!response.pending} lastRun={response.lastRun}/></ul>:
-            <EditorialFinding key={i} finding={f} applied={applied} record={record} {...{id,version,saved,content,change}} locked={locked||!!response.pending} lastRun={response.lastRun}/>)}
-        </article>);
-        return kind==='style'?<details key={kind}><summary>{title}</summary>{body}</details>:
-          <section key={kind} aria-label={title}><h4 className="font-semibold">{title}</h4>{body}</section>;
+        const body=items.map(([key,group])=>{
+          const notes=group.rows.filter((row):row is Finding=>row.kind!=='translation');
+          return <article key={(response.lastRun??'')+key} className="@container min-w-0 space-y-3 border-b border-info-rule py-4 wrap-anywhere">
+            {notes.length>0&&<IssueIntro notes={notes} label={group.label} verify={kind==='evidence'} source={source}/>}
+            <div className={kind==='evidence'&&notes.length===2?'grid gap-4 @2xl:grid-cols-2':'space-y-4'}>
+              {group.rows.map((f,i)=>f.kind==='translation'?<ul key={i}><li>한·일 번역 대조 결과</li><TranslationFinding finding={f} {...{id,version,saved,content,change}} locked={locked||!!response.pending} lastRun={response.lastRun}/></ul>:
+                <EditorialFinding key={i} finding={f} showReason={i>0&&f.reason!==notes[0].reason} applied={applied} record={record} {...{id,version,saved,content,change}} locked={locked||!!response.pending} lastRun={response.lastRun}/>)}
+            </div>
+          </article>;
+        });
+        return kind==='style'?<details key={kind} id={panelId+kind} tabIndex={-1} className="scroll-mt-24"><summary className="cursor-pointer py-3 font-semibold text-info-body">{title}</summary>{body}</details>:
+          <section key={kind} id={panelId+kind} tabIndex={-1} aria-label={title} className="mt-5 scroll-mt-24">
+            <h4 className={kind==='fact'?'border-l-4 border-rose-700 bg-rose-50 px-3 py-2 font-bold text-rose-950':'border-l-4 border-amber-600 bg-amber-50 px-3 py-2 font-bold text-amber-950'}>{title}</h4>
+            {body}
+          </section>;
       })}</>}
   </section>;
 }

@@ -8,6 +8,7 @@ import path from 'node:path';
 import {checkManualRetry,checkMixedRetry,mixedRetryFixture} from './fixtures/manual-translation-retry-ui.mjs';
 import {bundle,require,root} from './fixtures/review-workspace-bundle.mjs';
 import {sculptureFixture} from './fixtures/culture_portal/sculpture.mjs';
+import {reviewExample,checkReviewExample} from './fixtures/quality-reading.mjs';
 const {assistanceRequest}=await import('../app/lib/review/assistance-handler.ts');
 const {DatabaseReviewStore}=await import('../app/lib/review/database-store.ts');
 const {reviewDetail,listReviews}=await import('../app/lib/review/handlers.ts');
@@ -53,7 +54,8 @@ const batchPreview=process.argv.includes('--candidate-batch-preview');
 const patchPreview=process.argv.includes('--quality-patch-preview');
 const qualityPreview=patchPreview||process.argv.includes('--quality-preview');
 const safetyPreview=process.argv.includes('--safety-preview');
-const partialPreview=safetyPreview||process.argv.includes('--partial-preview');
+const readingPreview=process.argv.includes('--reading-preview');
+const partialPreview=safetyPreview||readingPreview||process.argv.includes('--partial-preview');
 const recheckPreview=partialPreview||process.argv.includes('--recheck-preview');
 const editorialPreview=recheckPreview||process.argv.includes('--editorial-preview');
 const previewPort=Number(process.env.EDITORIAL_PREVIEW_PORT||4563);
@@ -286,10 +288,10 @@ async function checkSafety(browser,width){
    await titles.first().click();
    assert.match(await titles.first().innerText(),/빈 수정안/);
    const facts=page.getByRole('region',{name:'사실 수정 필요 1건',exact:true});
-   await facts.getByText(/자동 적용할 수 있는/).first().waitFor();
+   await facts.getByText('직접 편집',{exact:true}).first().waitFor();
    const apply=facts.getByRole('button',{name:'수정안 초안에 적용'});
    assert.equal(await apply.count(),0);
-   await facts.getByText('수정안 확인이 필요한 이유',{exact:true}).first().click();
+   await facts.getByText('자동 적용할 수 없는 이유',{exact:true}).first().click();
    await facts.getByText('적용할 문구가 반환되지 않았습니다.',{exact:true}).first().waitFor();
    await facts.getByRole('button',{name:'해당 문장 편집'}).first().click();
    assert.match(await page.evaluate(()=>document.activeElement.value??document.activeElement.textContent),/제외해드립니다/);
@@ -334,7 +336,7 @@ async function checkSafety(browser,width){
      await buttons.nth(i).click();
      await page.waitForFunction(index=>Array.from(document.querySelectorAll('button')).filter(b=>b.textContent==='수정안 초안에 적용')[index]?.disabled,i,{timeout:3000});
    };
-   await issues.getByText(/일본어.*촬영 제외/).first().scrollIntoViewIfNeeded();
+   await issues.locator('article').filter({hasText:'촬영 제외'}).getByRole('heading',{name:/^일본어/}).first().scrollIntoViewIfNeeded();
    await page.screenshot({path:path.join(root,'.next/cache/scope-'+width+'.png')});
    // Each article has Korean then Japanese. Apply in opposite order per language.
    await page.locator('#titleJa').fill('手入力を保持');
@@ -395,10 +397,10 @@ async function checkSafety(browser,width){
    const all=page.getByRole('button',{name:'수정안 초안에 적용'});
    assert.equal(await all.count(),8);
    assert.equal(await panel.getByText(/옮길 위치가 확인되지 않아/).count(),0);
-   assert.equal(await panel.getByText(/입금시에는 이용자명으로/).count(),2);
+   assert.equal(await panel.locator('blockquote').filter({hasText:/입금시에는 이용자명으로/}).count(),1);
    await panel.getByText(/입금시에는 이용자명으로/).first().evaluate(el=>el.scrollIntoView({block:'center'}));
    await page.screenshot({path:path.join(root,'.next/cache/split-'+width+'.png')});
-   await important.getByText(/한국어.*소장·반출 제한/).first().evaluate(el=>el.scrollIntoView({block:'start'}));
+   await important.locator('article').filter({hasText:'소장·반출 제한'}).getByRole('heading',{name:/^한국어/}).first().evaluate(el=>el.scrollIntoView({block:'start'}));
    await page.screenshot({path:path.join(root,'.next/cache/assembly-'+width+'.png')});
    const base=await ko.evaluate(text);
    await page.locator('#titleJa').fill('別の編集を維持');
@@ -441,7 +443,7 @@ async function checkEditorial(browser,width){
    await group.getByText('한국어 요약에서 누락 · 한·일 보완').waitFor();
    const apply=group.getByRole('button',{name:'수정안 초안에 적용'});
    assert.equal(await apply.count(),2);
-   assert.equal(await group.getByText('근거 · '+receipt.result[0].quote,{exact:true}).count(),2);
+   assert.equal(await group.locator('blockquote').filter({hasText:receipt.result[0].quote}).count(),1);
    await apply.first().click();
    await group.getByText('초안에 적용했습니다.').waitFor();
    const ko=page.locator('#contentKo'),ja=page.locator('#contentJa');
@@ -656,7 +658,7 @@ async function checkManualQuality(browser,width){
 }
 
 if(editorialPreview||batchPreview||process.argv.includes('--preview')||schedulePreview||retryPreview||qualityPreview){
- const manual=safetyPreview?safetyFixture(await editorialReceipt()):(editorialPreview||batchPreview)?batchFixture(editorialPreview?await editorialReceipt():null,recheckPreview,partialPreview):qualityPreview?manualQualityFixture():null;
+ const manual=readingPreview?reviewExample(batchFixture(),origin):safetyPreview?safetyFixture(await editorialReceipt()):(editorialPreview||batchPreview)?batchFixture(editorialPreview?await editorialReceipt():null,recheckPreview,partialPreview):qualityPreview?manualQualityFixture():null;
  const historical=schedulePreview?historicalFixture(true):null;
  const retry=retryPreview?mixedRetryFixture(assistanceRequest):null;
  const server=createServer(async(req,res)=>{
@@ -743,6 +745,10 @@ if(editorialPreview||batchPreview||process.argv.includes('--preview')||scheduleP
  const {chromium}=require(process.env.PLAYWRIGHT_MODULE||'playwright');
  const browser=await chromium.launch({executablePath:process.env.TEST_BROWSER_PATH,headless:true});
  try{
+ if(process.argv.includes('--reading-only')||process.argv.includes('--editorial-test')){
+   for(const width of [1280,360])await checkReviewExample(browser,width,reviewExample(batchFixture(),origin),origin,respond);
+ }
+ if(!process.argv.includes('--reading-only')){
  if(process.argv.includes('--editorial-test')||process.argv.includes('--safety-only'))for(const width of [1280,360])await checkSafety(browser,width);
  if(!process.argv.includes('--safety-only')){
  if(process.argv.includes('--editorial-test'))for(const width of [1280,360])for(const failedOnly of [true,false])await checkPartial(browser,width,failedOnly);
@@ -819,6 +825,7 @@ if(editorialPreview||batchPreview||process.argv.includes('--preview')||scheduleP
    await checkHistoricalBatch(browser,width,'oldContext');
    await checkMixedRetry({browser,width,origin,respond,assistanceRequest});
    for(const single of [false,true])await checkManualRetry({browser,width,origin,respond,assistanceRequest,single,diagnostics:receiptFixture()});
+ }
  }
  }
  }

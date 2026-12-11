@@ -13,7 +13,16 @@ const webpackLib = require("next/dist/compiled/webpack/webpack");
 
 const loader = path.join(tmp, "tsx.cjs");
 await writeFile(loader, `const ts=require(${JSON.stringify(require.resolve("typescript"))});module.exports=function(src){return ts.transpileModule(src,{compilerOptions:{module:ts.ModuleKind.ESNext,target:ts.ScriptTarget.ES2022,jsx:ts.JsxEmit.ReactJSX}}).outputText}`);
-await writeFile(path.join(tmp, "index.mjs"), 'import React from "react";import{createRoot}from"react-dom/client";import Workspace from "@/app/components/admin/ReviewWorkspace";createRoot(document.getElementById("root")).render(React.createElement(Workspace));');
+await writeFile(path.join(tmp, "index.mjs"), `
+  import React from "react";
+  import {createRoot} from "react-dom/client";
+  import {NextIntlClientProvider} from "next-intl";
+  import messages from "@/messages/ko.json";
+  import Workspace from "@/app/components/admin/ReviewWorkspace";
+  createRoot(document.getElementById("root")).render(
+    React.createElement(NextIntlClientProvider, {locale:"ko",timeZone:"Asia/Seoul",messages}, React.createElement(Workspace))
+  );
+`);
 await new Promise((resolve, reject) => webpackLib.webpack({
   mode: "development", entry: path.join(tmp, "index.mjs"), devtool: false,
   plugins:[new webpackLib.webpack.DefinePlugin({"process.env":JSON.stringify({NODE_ENV:"development"})})],
