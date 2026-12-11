@@ -138,7 +138,7 @@ class EditorialGuards(TestCase):
                 dict(origin='structured',field=k,value=v) for k,v in [('fee',fee),('venue',venue),('audience',age)]]})
             body=merge_visitor_information('[한 줄 요약]\n관람 안내\n[주요 내용]\n공연',c)
             for value in (fee,age,venue):
-                self.assertEqual(body.count(value),1)
+                self.assertEqual(body.count(value),0 if value == '누구나' else 1)
 
     def test_equivalent(self):
         for ko,ja in [('월요일은 휴관하며, 시설 관람시간은 화~일요일 09:00~18:00, 입장마감은 17:30입니다.',

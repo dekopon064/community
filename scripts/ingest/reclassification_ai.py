@@ -17,6 +17,7 @@ from ingest.body_sections import normalize_schedule_heading
 from ingest.application_links import application_link_facts_view, normalize_application_link_text
 
 from ingest.editorial_evidence import FESTIVAL_SCHEDULE_RULES
+from ingest import portal_event_copy
 
 CATEGORIES = frozenset({'policy', 'program', 'event', 'youth_space', 'living'})
 
@@ -470,6 +471,8 @@ def protected_sections(c:dict)->dict[str,str]:
         # quoted inside a source condition is data, not another metadata row.
         if index < 2:
             continue
+        if portal_event_copy.is_event(c) and row == ('진행 방식', '오프라인') and index == 2:
+            continue
         # A program's reviewed application end already contains the deadline.
         if row == ('신청 마감',c['facts']['deadlineOn']) and c['facts']['category'] == 'program':
             continue
@@ -536,14 +539,18 @@ def merge_visitor_information(content, context):
     sections=protected_sections(context)
     for section, value, line in official_visitor_rows(context):
         existing='\n'.join((content,*sections.values()))
-        if value in ('무료','유료','누구나','전체'):
+        present = None
+        if portal_event_copy.is_event(context) and value in ('무료', '유료', '공연별 상이', '프로그램별 상이'):
+            present = portal_event_copy.fee_present(existing, value, line)
+        if present is None and value in ('무료','유료','누구나','전체'):
             from ingest.myseoul_content import _same_public_row
             present=any(_same_public_row(line,other) for other in existing.splitlines())
-        else:
+        elif present is None:
             present=value in existing
         if not present:
             sections[section] += '\n' + line
-    return merge_reviewed_sections(content,sections)
+    merged = merge_reviewed_sections(content,sections)
+    return portal_event_copy.clean_sections(merged, context) if portal_event_copy.is_event(context) else merged
 
 
 def assemble_reclassified_seoul(content, context, *, review=None):
@@ -637,6 +644,8 @@ def process_reclassified_job(adapter:ProgramAIAdapter,*,source_item_id:str,revis
         if manual_quality:
             from ingest.program_candidate_review import private_translation
             output = private_translation(c['title'], content, summary, model, translate_ja, session_notices=notices)
+            if portal_event_copy.is_event(c):
+                output['contentJa'] = portal_event_copy.clean_sections(output['contentJa'], c, japanese=True)
             metadata = None
         else:
             title_ja,content_ja,status_ja,_=translate_ja(c['title'],content,**({'review': review} if review else {}))

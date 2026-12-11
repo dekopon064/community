@@ -649,6 +649,7 @@ def operator_findings(rows):
 
 
 def quality_rows(model, source, facts, content, previous, *, editorial_rules=None):
+    from ingest.portal_event_copy import review_decision
     checked = reviewed_excerpts(content, previous)
     def unchecked_text(field, text):
         spans = sorted((text.index(row['excerpt']), len(row['excerpt']))
@@ -710,7 +711,16 @@ def quality_rows(model, source, facts, content, previous, *, editorial_rules=Non
                 before=row['before']=located
         permitted = evidence + ([content.get('contentKo',''),content.get('titleKo','')] if comparison=='translation_change' else [])
         matched = _source_quote(quote, permitted)
-        difference = _source_difference(before,matched) if row['kind']=='style' else ''
+        decision = review_decision(row, facts, content, matched) if matched and before and before in content[field] else ''
+        if decision == 'omit':
+            continue
+        if decision == 'unsafe':
+            if comparison:
+                row['guard'] = assembly.diagnostic(response_row, 'scope')
+            _manual(row, '원문의 요금과 예약 조건이 적용되는 범위를 유지하세요.')
+            operation = 'manual'
+        difference = (('fact', '원문의 신청 의무와 현재 참여 안내를 대조하세요.') if decision == 'booking'
+                      else _source_difference(before,matched) if row['kind']=='style' else '')
         if difference:
             kind,reason=difference
             row.update(kind=kind,reason=reason,after='')

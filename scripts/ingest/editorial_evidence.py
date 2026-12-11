@@ -119,7 +119,16 @@ def official_visitor_rows(context):
         if field in ('audience','target') and (native.get('target') or native.get('target_raw')):
             continue
         value = values.pop()
-        if len(value) <= 350 and not re.search(r'[<>\r\n]|https?://', value):
+        if len(value) > 350 or re.search(r'[<>\r\n]|https?://', value):
+            continue
+        from ingest.portal_event_copy import is_event, general_audience
+        if is_event(context):
+            if field in ('audience','target') and general_audience(value):
+                continue
+            if field == 'fee' and value == '무료':
+                label = '행사 기본요금'
+            yield section, value, f'- **{label}:** {value}'
+        else:
             yield section, value, format_reviewed_block(label + ': ' + value)
 
 # Only closed weekday labels establish a table comparison. A label with a

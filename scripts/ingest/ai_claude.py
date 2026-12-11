@@ -54,8 +54,9 @@ TRANSLATION_SCHEMA = _load_json("claude_schemas/translation.schema.json")
 
 def quality_editorial_rules(source):
     from ingest.editorial_evidence import FESTIVAL_SCHEDULE_RULES
+    from ingest.portal_event_copy import EVENT_RULES
     scoped = {
-        'seoul_culture_portal': FESTIVAL_SCHEDULE_RULES,
+        'seoul_culture_portal': FESTIVAL_SCHEDULE_RULES + EVENT_RULES,
         'seoul_reservation': '시설 관람 시간과 해설 회차, 회당 정원과 예약 한도는 각각 비교한다. 공통 사이트 안내는 필수 절차일 때만 요구한다.',
         'myseoul_program': '수강료, 재료비, 환불 보증금은 개별 비교한다. 거주 조건과 수업 장소를 구분한다.',
     }
@@ -79,7 +80,8 @@ def summary_system_prompt(body: str, program: bool | str = False) -> str:
     try:
         packet = json.loads(body)
         if program and packet.get("inputContract") == "review-classification-ai-v1" and "confirmedFestivalSchedule" in packet:
-            return PROGRAM_BODY_SYSTEM
+            from ingest.portal_event_copy import DRAFT_RULES, EVENT_RULES
+            return PROGRAM_BODY_SYSTEM + "\n" + EVENT_RULES + DRAFT_RULES
         native = packet.get("nativeConfirmedFacts", {}).get("programFacts") or {}
         if (packet.get("inputContract") == "review-classification-ai-v1"
                 and native.get("schema_version") == "program-scope-v1-local"):

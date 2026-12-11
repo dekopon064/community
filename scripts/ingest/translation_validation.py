@@ -498,7 +498,7 @@ def _compare_operating_schedule(ko, ja, *, standalone=False):
 
 _SCOPE_HEADINGS = (
     (r'일정 안내', r'日程案内'),
-    (r'전체\s*행사\s*시간', r'イベント全体の開催時間'),
+    (r'전체\s*행사\s*(?:운영\s*)?시간', r'イベント全体の(?:開催|運営|営業)?時間'),
     _OPERATING_HEADINGS,
     (r'공연\s*시간', r'公演時間'),
     (r'전시\s*시간', r'展示時間'),

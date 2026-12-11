@@ -123,7 +123,7 @@ class EditorialTests(unittest.TestCase):
                 body=merge_visitor_information('[한 줄 요약]\n합성 관람 안내입니다.\n'+text,c)
                 for value in (fee,age,venue):
                     self.assertEqual(body.count(value),1,body)
-                self.assertIn('오프라인',body)
+                self.assertNotIn('오프라인',body)
             for value in (fee,age):
                 ko='한국어 요약';ja='日本語の要約'
                 rows=[result_row(field,before,value,value,key='condition') for field,before in [('contentKo',ko),('contentJa',ja)]]

@@ -39,7 +39,8 @@ globalThis.fetch=()=>{throw Error('network forbidden');};
 const python=process.env.MACHIMOA_TEST_PYTHON;
 assert.ok(python,'Explicit test Python required');
 const seoul=process.argv.includes('--seoul');
-const fixture=seoul ? 'test_seoul_workflow.py' : process.argv.includes('--actual-summary')
+const portal=process.argv.includes('--portal');
+const fixture=portal ? 'test_portal_event_editorial.py' : seoul ? 'test_seoul_workflow.py' : process.argv.includes('--actual-summary')
   ? 'test_myseoul_schedule_table_continuity.py' : 'test_body_markdown_pipeline.py';
 const packet=JSON.parse(execFileSync(python,['-X','utf8',fixture,'--fixture'],
   {cwd:path.join(root,'scripts'),encoding:'utf8'}));
@@ -53,7 +54,7 @@ const {CandidateEditor}=await import('../app/components/admin/ReviewEditors.tsx'
 const {default:CurationBody}=await import(pathToFileURL(path.join(uiRoot,'app/components/CurationBody.tsx')).href);
 const id='20000000-0000-4000-8000-000000000001',actor='00000000-0000-4000-8000-000000000001';
 const base=await new LocalReviewStore().get('candidates',id);
-const candidate={...base,source:{...base.source,name:seoul?'seoul_reservation':'myseoul_program',body:packet.source},content,
+const candidate={...base,source:{...base.source,name:portal?'seoul_culture_portal':seoul?'seoul_reservation':'myseoul_program',body:packet.source},content,
   version:'c'.repeat(64),programInfo:{inputFactsVersion:2,currentFactsVersion:2,inputChanged:false,
     canPublish:false,applicationPeriod:'2026-10-01 ~ 2026-10-02',operatingPeriod:'2026-10-03 ~ 2026-10-10'}};
 const projected=databaseItem(candidate,'candidates',id);
@@ -83,6 +84,15 @@ assert.ok(editor.includes(content.contentJa));
 assert.ok(editor.includes('한국어 상세')&&editor.includes('일본어 상세'));
 for(const [locale,body] of [['ko',content.contentKo],['ja',content.contentJa]]){
   const html=renderToStaticMarkup(createElement(CurationBody,{content:body,locale}));
+  if(portal){
+    assert.equal((html.match(/<section/g)||[]).length,3);
+    assert.doesNotMatch(html,/신청 방법|申請方法|오프라인|現地開催|누구나|どなたでも/);
+    assert.ok(html.includes(locale==='ko'?'광화문광장 북측':'光化門広場の北側'));
+    assert.ok(html.includes(locale==='ko'?'무료':'無料'));
+    assert.equal((html.match(/02-0000-0000/g)||[]).length,1);
+    assert.equal((html.match(/18:00/g)||[]).length,1);
+    continue;
+  }
   assert.equal((html.match(/<section/g)||[]).length,5);
   assert.equal((html.match(/<table/g)||[]).length,1);
   assert.equal((html.match(/<tbody>/g)||[]).length,1);
@@ -106,4 +116,4 @@ for(const body of ['일반 본문입니다.','[한 줄 요약]\n기존 요약\n[
 }
 console.log(JSON.stringify({mode:'synthetic',provider:'fake Pro stream',providerCalls:0,dbCalls:0,
   fakeGenerationStages:packet.calls,candidate:'real DTO/editor/save handler with fake RPC',
-  publicUI:uiRoot,fixture,locales:['ko','ja'],tables:1,gitWrites:0}));
+  publicUI:uiRoot,fixture,locales:['ko','ja'],tables:portal?0:1,gitWrites:0}));
