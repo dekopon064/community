@@ -10,7 +10,15 @@
     "test:auth": "node scripts/test_auth.mjs",
     "test:admin-review": "node scripts/test_admin_review.mjs",
     "test:admin-review:database": "node scripts/test_admin_review_database.mjs",
-    "test:admin-review:sql": "node scripts/test_admin_review_sql.mjs"
+    "test:admin-review:sql": "node scripts/test_admin_review_sql.mjs",
+    "test:quick": "python -B scripts/regression.py quick",
+    "test:content": "python -B scripts/regression.py content",
+    "test:worker": "python -B scripts/regression.py worker",
+    "test:public": "python -B scripts/regression.py public",
+    "test:database": "python -B scripts/regression.py database",
+    "test:admin": "python -B scripts/regression.py admin",
+    "test:static": "python -B scripts/regression.py static",
+    "test:release": "python -B scripts/regression.py release"
   },
   "dependencies": {
     "@supabase/ssr": "^0.12.7",

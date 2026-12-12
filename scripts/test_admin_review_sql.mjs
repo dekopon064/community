@@ -21,8 +21,12 @@ try {
     category text, title text not null, summary text, content text not null, created_at timestamptz not null default now());
     alter table public.curations enable row level security;
     insert into public.curations(slug,title,summary,content) values('baseline-one','one','one','one'),('baseline-two','two','two','two');`);
+  // Match the 20260930 rollback at the end of this suite. The independent
+  // scripts/test_recovery.py replay includes every subsequent migration.
+  const last = "20260930000000_admin_review_rpc.sql";
   const files = (await readdir(root)).filter((n) => n.endsWith(".sql") &&
-    (n >= "20260827022301" && n < "20260903" || n >= "20260913")).sort();
+    (n >= "20260827022301" && n < "20260903" || n >= "20260913" && n <= last)).sort();
+  assert.equal(files.at(-1), last);
   for (const name of files) {
     try { await db.exec(await readFile(new URL(name, root), "utf8")); }
     catch (e) { console.error(`Migration failed: ${name}, SQLSTATE ${e.code}, ${e.message}`); throw e; }

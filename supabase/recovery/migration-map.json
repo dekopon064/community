@@ -1,0 +1,2306 @@
+[
+  {
+    "version": "20260822024940",
+    "name": "add_delete_own_account",
+    "file": "supabase/migrations/20260822024940_add_delete_own_account.sql",
+    "local_sha256": "a953a9f96fb785f0b8a765c846cb1f78cde9ced12b5e2a73d39a7746359f57ab",
+    "history_statement_digest": "db8a8a75c68b9c62a17d4ff9ed03ff46b1af9a02dc5f45b7e7284afe62d07a70",
+    "comparison": "matched",
+    "previous": null,
+    "ddl_hints": [
+      "public.delete_own_account"
+    ]
+  },
+  {
+    "version": "20260822030127",
+    "name": "create_posts_board",
+    "file": "supabase/migrations/20260822030127_create_posts_board.sql",
+    "local_sha256": "4975f07c94403622c4950df1debaa9dd14e8e62faaf05e8be87b6fd826ed2da3",
+    "history_statement_digest": "d293a48f4a0d1823ae2439264b2c2eaf730f4e9afa67cc05bbf0b6f7981aab21",
+    "comparison": "matched",
+    "previous": "20260822024940",
+    "ddl_hints": [
+      "public.posts"
+    ]
+  },
+  {
+    "version": "20260826113121",
+    "name": "p0_lock_public_writes",
+    "file": "supabase/migrations/20260826113121_p0_lock_public_writes.sql",
+    "local_sha256": "d608b15a330a747f4f9697082c90f5a3ca91fad9117f2dc657e12920a1d07ba0",
+    "history_statement_digest": "3ff1a1b16c72d796baa6525c29fb47d78a4cc5e0d6aa612d169659c08e08ebb5",
+    "comparison": "matched",
+    "previous": "20260822030127",
+    "ddl_hints": []
+  },
+  {
+    "version": "20260827022301",
+    "name": "p0_review_queue",
+    "file": "supabase/migrations/20260827022301_p0_review_queue.sql",
+    "local_sha256": "16055ebcd64367e19d5fb46ab5f10f6920f86ee4c583dbdf2b85d595032f56ea",
+    "history_statement_digest": "9134172920d78481bff9cdcf0f7333991e320d5f60eb97d4c4f3f612742337c3",
+    "comparison": "matched",
+    "previous": "20260826113121",
+    "ddl_hints": [
+      "machimoa_review.curation_candidates",
+      "machimoa_review.publish_curation_candidate",
+      "machimoa_review.reject_curation_candidate",
+      "machimoa_review.set_candidate_updated_at",
+      "public.curations",
+      "public.enqueue_curation_candidate"
+    ]
+  },
+  {
+    "version": "20260827121818",
+    "name": "p1_bilingual_curations",
+    "file": "supabase/migrations/20260827121818_p1_bilingual_curations.sql",
+    "local_sha256": "4ce8ee95fc820326847c4842d7e0d56af0e9602bc8f7e7ef07ea87935f14c72f",
+    "history_statement_digest": "cc0cc2db218db999b4074a8e256417f2448fe7a616302cd44c7aef447601229b",
+    "comparison": "matched",
+    "previous": "20260827022301",
+    "ddl_hints": [
+      "machimoa_review.curation_candidates",
+      "machimoa_review.publish_curation_candidate",
+      "machimoa_review.reject_curation_candidate",
+      "public.curations",
+      "public.enqueue_curation_candidate"
+    ]
+  },
+  {
+    "version": "20260828015553",
+    "name": "p1_latest_source_revision",
+    "file": "supabase/migrations/20260828015553_p1_latest_source_revision.sql",
+    "local_sha256": "f2b9416677a70ba18538e94807c4c6b23e4376aa8b24dfadff7edae78a0239df",
+    "history_statement_digest": "3621f9011cae1a44aca160af0b0b2e78d60879c7ba3d4c9c4b214a645b8d86ac",
+    "comparison": "matched",
+    "previous": "20260827121818",
+    "ddl_hints": [
+      "public.is_latest_source_revision"
+    ]
+  },
+  {
+    "version": "20260903012500",
+    "name": "p0_feedback_inbox",
+    "file": "supabase/migrations/20260903012500_p0_feedback_inbox.sql",
+    "local_sha256": "3b076f39703e4b44b3137b8a89d7fa995cc67002d22e779cb435e2b5955ba417",
+    "history_statement_digest": "d001b6e0e29ac33723dc3c2286a0b05a6c7baf65bfb0a42d9e012d71a37803e4",
+    "comparison": "matched",
+    "previous": "20260828015553",
+    "ddl_hints": [
+      "machimoa_feedback.contacts",
+      "machimoa_feedback.normalize_feedback_body",
+      "machimoa_feedback.purge_runs",
+      "machimoa_feedback.rate_limit_events",
+      "machimoa_feedback.submissions",
+      "machimoa_feedback.try_consume_rate_limit",
+      "public.delete_feedback",
+      "public.mark_feedback_spam",
+      "public.purge_feedback",
+      "public.submit_feedback"
+    ]
+  },
+  {
+    "version": "20260904000000",
+    "name": "enforce_feedback_contact_retention",
+    "file": "supabase/migrations/20260904000000_enforce_feedback_contact_retention.sql",
+    "local_sha256": "52e3fd0e65eca767667569ada9765c90ea6ab68f77d6dc1132c87cad5c93d422",
+    "history_statement_digest": "072c368c309822b0853b82b7e6986685a47d8ff93823b6b37b0d0bc7f9f6b3b2",
+    "comparison": "matched",
+    "previous": "20260903012500",
+    "ddl_hints": [
+      "machimoa_feedback.contacts",
+      "public.purge_feedback",
+      "public.submit_feedback"
+    ]
+  },
+  {
+    "version": "20260905000000",
+    "name": "remove_feedback_contacts",
+    "file": "supabase/migrations/20260905000000_remove_feedback_contacts.sql",
+    "local_sha256": "7287ad640da76800178a687d4e62f01260a14842217038f4411098c4ae51489e",
+    "history_statement_digest": "982c0237f4fb47c267b44a87894fbb295adeb2b4c2106de3f13fb0af1d617f3e",
+    "comparison": "matched",
+    "previous": "20260904000000",
+    "ddl_hints": [
+      "machimoa_feedback.contacts",
+      "machimoa_feedback.submissions",
+      "public.mark_feedback_spam",
+      "public.purge_feedback",
+      "public.submit_feedback"
+    ]
+  },
+  {
+    "version": "20260913000000",
+    "name": "ingest_observation_queue",
+    "file": "supabase/migrations/20260913000000_ingest_observation_queue.sql",
+    "local_sha256": "99a4fe2de2ee374682d90dc653c5833811a9bfbe6fbdf89c35750e206fb85ca5",
+    "history_statement_digest": "27262565c881e91f72d2373fc7c99aad7172576c2531d3eb0c1f162db44ad3a6",
+    "comparison": "matched",
+    "previous": "20260905000000",
+    "ddl_hints": [
+      "machimoa_review.canonical_source_id",
+      "machimoa_review.claim_processing_jobs",
+      "machimoa_review.complete_processing_job",
+      "machimoa_review.fail_processing_job",
+      "machimoa_review.finish_ingest_run",
+      "machimoa_review.ingest_runs",
+      "machimoa_review.ingest_sources",
+      "machimoa_review.jsonb_has_forbidden_attachment",
+      "machimoa_review.processing_jobs",
+      "machimoa_review.set_source_permission",
+      "machimoa_review.source_items",
+      "machimoa_review.source_permission_events",
+      "machimoa_review.source_publication_events",
+      "machimoa_review.source_publications",
+      "machimoa_review.source_relationships",
+      "machimoa_review.source_sync_state",
+      "machimoa_review.start_ingest_run",
+      "machimoa_review.upsert_source_observations"
+    ]
+  },
+  {
+    "version": "20260913000001",
+    "name": "publish_permission_lineage",
+    "file": "supabase/migrations/20260913000001_publish_permission_lineage.sql",
+    "local_sha256": "3fb26567de7ad85ec0a1b203f01f408b6ffa54608114961704fd911642f0ef44",
+    "history_statement_digest": "fc6e4b263fd14fb827f0a4a90b258aba038e45a44110c9e92af6d7093c12d95f",
+    "comparison": "matched",
+    "previous": "20260913000000",
+    "ddl_hints": [
+      "machimoa_review.assert_publish_allowed",
+      "machimoa_review.hard_delete_published_curation_contract",
+      "machimoa_review.publish_curation_candidate",
+      "machimoa_review.write_publication_lineage",
+      "public.curations"
+    ]
+  },
+  {
+    "version": "20260914000000",
+    "name": "ingest_public_rpc_adapters",
+    "file": "supabase/migrations/20260914000000_ingest_public_rpc_adapters.sql",
+    "local_sha256": "d120c4b0c65640a96b409d212862c6ba0d38d4de4a4f577ee478c453c2b1672f",
+    "history_statement_digest": "812cbb256bb94ceb544b960aaf0d8f3cae987a4b40ebb2b8fd68028ff70c278d",
+    "comparison": "matched",
+    "previous": "20260913000001",
+    "ddl_hints": [
+      "public.claim_processing_jobs",
+      "public.complete_processing_job",
+      "public.fail_processing_job",
+      "public.finish_ingest_run",
+      "public.get_ingest_source",
+      "public.start_ingest_run",
+      "public.upsert_source_observations"
+    ]
+  },
+  {
+    "version": "20260916000000",
+    "name": "ingest_review_decisions",
+    "file": "supabase/migrations/20260916000000_ingest_review_decisions.sql",
+    "local_sha256": "7ccf07eeff27fbb23060a2d88552bcfa903fca1781766d55f776e9791e8087f2",
+    "history_statement_digest": "6a6bac412f97eba0b851dd0d58cb1f7c77fadbb8df51a6635747f4fad5bb3a17",
+    "comparison": "matched",
+    "previous": "20260914000000",
+    "ddl_hints": [
+      "machimoa_review.apply_ingest_review_decision",
+      "machimoa_review.claim_processing_jobs",
+      "machimoa_review.ingest_review_decisions",
+      "machimoa_review.processing_jobs",
+      "machimoa_review.reconcile_queued_ai_job",
+      "machimoa_review.resolve_ingest_review_decision",
+      "machimoa_review.upsert_source_observations_v2"
+    ]
+  },
+  {
+    "version": "20260916000001",
+    "name": "ingest_review_decision_rpc_adapters",
+    "file": "supabase/migrations/20260916000001_ingest_review_decision_rpc_adapters.sql",
+    "local_sha256": "75905e2221123f86baab96dc8417c1fc2b9bd343c7ae6b235d7060efeb11667b",
+    "history_statement_digest": "cdf1ea908ecc5bcae3d2fa1c1b2e6e17d203b34fedeca023879a5ba0eec34fb3",
+    "comparison": "matched",
+    "previous": "20260916000000",
+    "ddl_hints": [
+      "public.reconcile_queued_ai_job",
+      "public.resolve_ingest_review_decision",
+      "public.upsert_source_observations_v2"
+    ]
+  },
+  {
+    "version": "20260918000000",
+    "name": "ingest_product_type",
+    "file": "supabase/migrations/20260918000000_ingest_product_type.sql",
+    "local_sha256": "7bbe8c6a89987267dc0a26bc296b94291cdfbc18888cbc96fa4b9490159dbe9f",
+    "history_statement_digest": "259c1dd7a93788cc2cb58f5409dd42ea8aba6d829ff044a994533c1d3e2e0ad4",
+    "comparison": "matched",
+    "previous": "20260916000001",
+    "ddl_hints": [
+      "machimoa_review.apply_ingest_review_decision",
+      "machimoa_review.apply_source_item_product_type",
+      "machimoa_review.claim_processing_jobs",
+      "machimoa_review.ensure_ai_enrichment_job",
+      "machimoa_review.processing_jobs",
+      "machimoa_review.reconcile_queued_ai_job",
+      "machimoa_review.resolve_source_item_product_type",
+      "machimoa_review.source_item_product_types",
+      "machimoa_review.upsert_source_observations_v3"
+    ]
+  },
+  {
+    "version": "20260918000001",
+    "name": "ingest_product_type_rpc_adapters",
+    "file": "supabase/migrations/20260918000001_ingest_product_type_rpc_adapters.sql",
+    "local_sha256": "3a457550fecab65e4cecdfabf90843c626655acba14424c688b871794c714375",
+    "history_statement_digest": "596309445870116c2629c3dfcf96d53ca0c1bc210ba85e45e46f9dac765633af",
+    "comparison": "matched",
+    "previous": "20260918000000",
+    "ddl_hints": [
+      "public.resolve_source_item_product_type",
+      "public.upsert_source_observations_v3"
+    ]
+  },
+  {
+    "version": "20260921000000",
+    "name": "ingest_gate_facts",
+    "file": "supabase/migrations/20260921000000_ingest_gate_facts.sql",
+    "local_sha256": "4d58ab732501705282364ff017e049ae5fd98ff76acede526de8f812ea77784e",
+    "history_statement_digest": "d26c2a8c748dd195724e5eb05f30d8d15aac4e4c44f889e9141573312db23c0a",
+    "comparison": "matched",
+    "previous": "20260918000001",
+    "ddl_hints": [
+      "machimoa_review.apply_source_item_evaluation",
+      "machimoa_review.apply_source_item_gate_facts",
+      "machimoa_review.apply_source_item_product_type_v4",
+      "machimoa_review.claim_processing_jobs",
+      "machimoa_review.ensure_ai_enrichment_job",
+      "machimoa_review.evaluate_source_item_gates",
+      "machimoa_review.gate_facts_row_is_complete_v1",
+      "machimoa_review.gate_facts_row_is_legacy",
+      "machimoa_review.resolve_source_item_gate_facts",
+      "machimoa_review.source_item_product_types",
+      "machimoa_review.sync_source_item_evaluation_jobs",
+      "machimoa_review.upsert_source_observations_v4",
+      "machimoa_review.validate_gate_facts"
+    ]
+  },
+  {
+    "version": "20260921000001",
+    "name": "ingest_gate_facts_rpc_adapters",
+    "file": "supabase/migrations/20260921000001_ingest_gate_facts_rpc_adapters.sql",
+    "local_sha256": "33adf89101d83a6cd36a0ffe7e86973d210fef591c2336dbe23a382bac59c42d",
+    "history_statement_digest": "cc9a89c6543dd12447d5614a1c331ed21d4cea0e326d0b120800cc4f8cc810be",
+    "comparison": "matched",
+    "previous": "20260921000000",
+    "ddl_hints": [
+      "public.resolve_source_item_gate_facts",
+      "public.upsert_source_observations_v4"
+    ]
+  },
+  {
+    "version": "20260923000000",
+    "name": "ingest_min_review_workflow",
+    "file": "supabase/migrations/20260923000000_ingest_min_review_workflow.sql",
+    "local_sha256": "abb7c6e7b41d549a300ac6977bbb0ee43e23b5c882feceb99442f084a9f8bd27",
+    "history_statement_digest": "ead0e73b6508ea4bbefcaa331fbf2f0c4320a243c89b3ef2b478d22b162fb84a",
+    "comparison": "matched",
+    "previous": "20260921000001",
+    "ddl_hints": [
+      "machimoa_review.evaluate_source_item_gates",
+      "machimoa_review.resolve_source_item_gate_facts",
+      "machimoa_review.resolve_source_item_product_type"
+    ]
+  },
+  {
+    "version": "20260924000000",
+    "name": "ingest_content_review_close",
+    "file": "supabase/migrations/20260924000000_ingest_content_review_close.sql",
+    "local_sha256": "f835d4b3af5787726a1d14ea54acca433c178d743d64847a1c1b5022363d798c",
+    "history_statement_digest": "ea0be4ca13e07476f5634370c06ad0576a80749a06d7b3683feb8d65ae43233b",
+    "comparison": "matched",
+    "previous": "20260923000000",
+    "ddl_hints": [
+      "machimoa_review.apply_ingest_review_decision",
+      "machimoa_review.apply_source_item_evaluation",
+      "machimoa_review.ingest_review_decisions"
+    ]
+  },
+  {
+    "version": "20260925000000",
+    "name": "ingest_manual_non_target",
+    "file": "supabase/migrations/20260925000000_ingest_manual_non_target.sql",
+    "local_sha256": "16fcedfedabef990a429f7b6cafc32c5067530424909f2389fcdf084b399c2d0",
+    "history_statement_digest": "c81496bc8d9a1c101507219d1fd353072b06101e3bea7d781855f5ef9e17de59",
+    "comparison": "matched",
+    "previous": "20260924000000",
+    "ddl_hints": [
+      "machimoa_review.apply_ingest_review_decision",
+      "machimoa_review.apply_source_item_evaluation",
+      "machimoa_review.ingest_review_decisions"
+    ]
+  },
+  {
+    "version": "20260926000000",
+    "name": "ingest_application_deadline_facts",
+    "file": "supabase/migrations/20260926000000_ingest_application_deadline_facts.sql",
+    "local_sha256": "69af6041a6ebc2a160d0101aba07160a2305e0900a60dc58a747f4d2a89f1b68",
+    "history_statement_digest": "e1049e4b54f7eafb64c0405fadfdc83215a6608a8f6bf896ae59afb2337a5ccc",
+    "comparison": "matched",
+    "previous": "20260925000000",
+    "ddl_hints": [
+      "machimoa_review.append_application_deadline_unknown",
+      "machimoa_review.apply_source_item_evaluation",
+      "machimoa_review.claim_processing_jobs",
+      "machimoa_review.curation_candidates",
+      "machimoa_review.ensure_ai_enrichment_job",
+      "machimoa_review.publish_curation_candidate",
+      "machimoa_review.record_source_item_application_deadline",
+      "machimoa_review.resolve_source_item_application_deadline",
+      "machimoa_review.source_item_application_deadlines",
+      "machimoa_review.sync_source_item_evaluation_jobs",
+      "machimoa_review.upsert_source_observations_v4",
+      "public.curations",
+      "public.enqueue_curation_candidate",
+      "public.resolve_source_item_application_deadline"
+    ]
+  },
+  {
+    "version": "20260927000000",
+    "name": "curation_publish_visibility",
+    "file": "supabase/migrations/20260927000000_curation_publish_visibility.sql",
+    "local_sha256": "c7425101c17fe3be5f93f848bf531c94572a021ffe971e417df5ac144ed4e406",
+    "history_statement_digest": "022b0574d576bfe4d99ab92f2fb77ee707721ff44d5a09e9fad67716b38a2d07",
+    "comparison": "matched",
+    "previous": "20260926000000",
+    "ddl_hints": [
+      "machimoa_review.set_curation_published"
+    ]
+  },
+  {
+    "version": "20260928000000",
+    "name": "ingest_user_category_period",
+    "file": "supabase/migrations/20260928000000_ingest_user_category_period.sql",
+    "local_sha256": "88bc4ae6d9a47b4c8c89d6ea99ef7ed41b86983de02fc4854271c5968654ee65",
+    "history_statement_digest": "8d1bd4b69f9da419b9eb7a0589edf8e58ea7ee2d895a5cb499043fc6d2d3e26d",
+    "comparison": "matched",
+    "previous": "20260927000000",
+    "ddl_hints": [
+      "machimoa_review.append_content_review_reason",
+      "machimoa_review.apply_source_item_evaluation",
+      "machimoa_review.category_period_ready",
+      "machimoa_review.claim_processing_jobs",
+      "machimoa_review.curation_candidates",
+      "machimoa_review.ensure_ai_enrichment_job",
+      "machimoa_review.publish_curation_candidate",
+      "machimoa_review.resolve_source_item_user_category",
+      "machimoa_review.source_item_event_periods",
+      "machimoa_review.source_item_user_categories",
+      "machimoa_review.upsert_source_observations_v4",
+      "public.curations",
+      "public.enqueue_curation_candidate",
+      "public.resolve_source_item_user_category"
+    ]
+  },
+  {
+    "version": "20260928000001",
+    "name": "ingest_application_deadline_rpc_conflict",
+    "file": "supabase/migrations/20260928000001_ingest_application_deadline_rpc_conflict.sql",
+    "local_sha256": "087d96e0e62718d87e305fd53111639374a5ff4a8e684b0fcc2d48dfa41da83b",
+    "history_statement_digest": "94d13eb8bedf30707c9a49e4a991d4b7571fae17431b8d3266edbf409d54291a",
+    "comparison": "matched",
+    "previous": "20260928000000",
+    "ddl_hints": [
+      "machimoa_review.resolve_source_item_application_deadline"
+    ]
+  },
+  {
+    "version": "20260928000002",
+    "name": "ingest_targeted_ai_claim",
+    "file": "supabase/migrations/20260928000002_ingest_targeted_ai_claim.sql",
+    "local_sha256": "17823bdad228d7089ce66576282ca0f4ad1bc84b9641487c893e8a1649e1c79a",
+    "history_statement_digest": "9c373b12e4f8ffad23059c9c17a3befb710e1c098e22e01578ce24da435d279c",
+    "comparison": "matched",
+    "previous": "20260928000001",
+    "ddl_hints": [
+      "public.claim_processing_job_for_source_item"
+    ]
+  },
+  {
+    "version": "20260930000000",
+    "name": "admin_review_rpc",
+    "file": "supabase/migrations/20260930000000_admin_review_rpc.sql",
+    "local_sha256": "b2a1d1f1ffde2a52a826b85e3665219346bb1b67386aea4491f426821a04ce6f",
+    "history_statement_digest": "ce5ef498873b48f04ddb02b30d57cc5fa8f54647831639b00f24e29c040c9333",
+    "comparison": "matched",
+    "previous": "20260928000002",
+    "ddl_hints": [
+      "machimoa_review.admin_review_candidate_action",
+      "machimoa_review.admin_review_events",
+      "machimoa_review.admin_review_item",
+      "machimoa_review.admin_review_lock",
+      "machimoa_review.admin_review_snapshot",
+      "machimoa_review.admin_review_source",
+      "public.admin_review_detail",
+      "public.admin_review_exclude",
+      "public.admin_review_list",
+      "public.admin_review_publish",
+      "public.admin_review_reject",
+      "public.admin_review_save_candidate",
+      "public.admin_review_save_facts"
+    ]
+  },
+  {
+    "version": "20261001000000",
+    "name": "seoul_program_contract",
+    "file": "supabase/migrations/20261001000000_seoul_program_contract.sql",
+    "local_sha256": "338ad79738f6d379e045b0fb8e29fb3025a1ea111ae6c55eb4a60254626411bf",
+    "history_statement_digest": "5a43fa49a34701f1d8d8a147fe9dc9023dc2f8d899c67f91823a76651c1165bd",
+    "comparison": "matched",
+    "previous": "20260930000000",
+    "ddl_hints": [
+      "machimoa_review.program_evaluate",
+      "machimoa_review.program_reason_fields",
+      "machimoa_review.program_refresh",
+      "machimoa_review.program_validate",
+      "machimoa_review.source_item_program_facts",
+      "public.admin_program_detail",
+      "public.admin_program_exclude",
+      "public.admin_program_list",
+      "public.admin_program_save",
+      "public.observe_seoul_program"
+    ]
+  },
+  {
+    "version": "20261001000001",
+    "name": "seoul_program_ai",
+    "file": "supabase/migrations/20261001000001_seoul_program_ai.sql",
+    "local_sha256": "cd64016cf3bee45f485f31026b60576f959eb96195736f5ed3575d0bba71c84b",
+    "history_statement_digest": "627c415b2ad9a0c7027fe023e503c61fa7e56b30b21a13890e3f598d03d0dcdb",
+    "comparison": "matched",
+    "previous": "20261001000000",
+    "ddl_hints": [
+      "machimoa_review.admin_review_candidate_action",
+      "machimoa_review.admin_review_item",
+      "machimoa_review.admin_review_snapshot",
+      "machimoa_review.canonical_source_id",
+      "machimoa_review.program_ai_check",
+      "machimoa_review.program_candidate_guard",
+      "machimoa_review.program_candidate_info",
+      "machimoa_review.program_candidate_inputs",
+      "public.claim_seoul_program_ai",
+      "public.fail_seoul_program_ai",
+      "public.finish_seoul_program_ai"
+    ]
+  },
+  {
+    "version": "20261001000100",
+    "name": "saved_information",
+    "file": "supabase/migrations/20261001000100_saved_information.sql",
+    "local_sha256": "f1f4173592b07c9bc0eae6ec3de6213876a4b187f0a8ae658f300b42335bfd4a",
+    "history_statement_digest": "f59e2c23eb44019680ff81c6c34100c414f61465534e52e2a304476780fa5a39",
+    "comparison": "matched",
+    "previous": "20261001000001",
+    "ddl_hints": [
+      "machimoa_saved.information",
+      "machimoa_saved.is_savable",
+      "public.list_saved_information",
+      "public.remove_saved_information",
+      "public.save_information",
+      "public.saved_information_state"
+    ]
+  },
+  {
+    "version": "20261001000200",
+    "name": "saved_information_resume",
+    "file": "supabase/migrations/20261001000200_saved_information_resume.sql",
+    "local_sha256": "a093fefb64b524d76cd9a59b78bfa1e06efaabce0312aacfedb257c3cdef500b",
+    "history_statement_digest": "8d083f21018cb172162c0879188eff840c59bcc11b63856ba1c0ec73395b025b",
+    "comparison": "matched",
+    "previous": "20261001000100",
+    "ddl_hints": [
+      "machimoa_saved.resume_fences",
+      "machimoa_saved.resume_receipts",
+      "public.cancel_saved_information_resume",
+      "public.remove_saved_information",
+      "public.resume_saved_information",
+      "public.save_information"
+    ]
+  },
+  {
+    "version": "20261001000300",
+    "name": "saved_information_order",
+    "file": "supabase/migrations/20261001000300_saved_information_order.sql",
+    "local_sha256": "9e0ef258f683176c04bc4e9ed048fd4a7704f6160bfcac218e634e74e101bd3b",
+    "history_statement_digest": "843cabc7c4b5aea6543015d05a6d070c5d32aff475871bccfcff2b754c492baf",
+    "comparison": "matched",
+    "previous": "20261001000200",
+    "ddl_hints": [
+      "machimoa_saved.current_version",
+      "machimoa_saved.intent_orders",
+      "machimoa_saved.is_savable",
+      "machimoa_saved.resume_fences",
+      "public.cancel_saved_information_intent",
+      "public.cancel_saved_information_resume",
+      "public.prepare_saved_information_intent",
+      "public.remove_saved_information",
+      "public.resume_saved_information",
+      "public.save_information",
+      "public.saved_information_state"
+    ]
+  },
+  {
+    "version": "20261002000000",
+    "name": "admin_review_ai_queue",
+    "file": "supabase/migrations/20261002000000_admin_review_ai_queue.sql",
+    "local_sha256": "dac0f7b5529c837d9475d8b9c39f8b0bd70c8bd9bec95d344cad272051eeb08c",
+    "history_statement_digest": "d603611d886d097ae02c2b97f1bf9681deed660a62da10cfc4bbd943874f67de",
+    "comparison": "matched",
+    "previous": "20261001000300",
+    "ddl_hints": [
+      "public.admin_review_ai_queue"
+    ]
+  },
+  {
+    "version": "20261002000100",
+    "name": "admin_review_trash",
+    "file": "supabase/migrations/20261002000100_admin_review_trash.sql",
+    "local_sha256": "72c9636f2d2ea0efb02e3250f4845eba6e566b23874ed93982ed809cb07e456e",
+    "history_statement_digest": "f6697bcc0ea2c57ad2d1913b4e7e6984102a19fb8b152e75bc839d75004904fa",
+    "comparison": "matched",
+    "previous": "20261002000000",
+    "ddl_hints": [
+      "machimoa_review.admin_exclusion_episodes",
+      "machimoa_review.admin_exclusion_requests",
+      "machimoa_review.admin_program_exclude",
+      "machimoa_review.admin_review_events",
+      "machimoa_review.admin_review_exclude",
+      "machimoa_review.admin_review_item",
+      "machimoa_review.admin_trash_add_confirmation",
+      "machimoa_review.admin_trash_finish",
+      "machimoa_review.admin_trash_lock",
+      "machimoa_review.admin_trash_pending",
+      "machimoa_review.admin_trash_version",
+      "machimoa_review.apply_source_item_evaluation",
+      "machimoa_review.ensure_ai_enrichment_job",
+      "machimoa_review.ingest_review_decisions",
+      "machimoa_review.program_refresh",
+      "public.admin_program_detail",
+      "public.admin_program_exclude",
+      "public.admin_program_save_restored",
+      "public.admin_review_exclude",
+      "public.admin_review_exclude_reason",
+      "public.admin_review_restore",
+      "public.admin_review_save_restored",
+      "public.admin_review_trash"
+    ]
+  },
+  {
+    "version": "20261002000200",
+    "name": "admin_review_trash_publication",
+    "file": "supabase/migrations/20261002000200_admin_review_trash_publication.sql",
+    "local_sha256": "e28380588f4d56cd291fec9e8b649b0708d98ba8232993e985cfea711e971c51",
+    "history_statement_digest": "f954ee1c0ec32b1be668cb77118ce226cbf23c39e6da8d99dd3c75a60bdbc467",
+    "comparison": "matched",
+    "previous": "20261002000100",
+    "ddl_hints": [
+      "machimoa_review.admin_trash_lock",
+      "machimoa_review.admin_trash_publication_ids",
+      "machimoa_review.apply_ingest_review_decision",
+      "public.admin_review_trash"
+    ]
+  },
+  {
+    "version": "20261002000300",
+    "name": "myseoul_program_contract",
+    "file": "supabase/migrations/20261002000300_myseoul_program_contract.sql",
+    "local_sha256": "462c62bc580b8e36e71a2aeafc5fa6befe91a0db8938fabfde08ede1c0476161",
+    "history_statement_digest": "f614512051d33750bc92d6880c46a884e058c10a5e850b14eeb45f47c9bc5dfd",
+    "comparison": "matched",
+    "previous": "20261002000200",
+    "ddl_hints": [
+      "machimoa_review.ingest_runs",
+      "machimoa_review.ingest_sources",
+      "machimoa_review.myseoul_admin_lock",
+      "machimoa_review.myseoul_boundary",
+      "machimoa_review.myseoul_comparison",
+      "machimoa_review.myseoul_evaluate",
+      "machimoa_review.myseoul_reason_fields",
+      "machimoa_review.myseoul_refresh",
+      "machimoa_review.myseoul_strings",
+      "machimoa_review.myseoul_url",
+      "machimoa_review.myseoul_validate",
+      "machimoa_review.source_item_program_facts",
+      "public.admin_myseoul_program_detail",
+      "public.admin_myseoul_program_exclude",
+      "public.admin_myseoul_program_save",
+      "public.finish_myseoul_run",
+      "public.observe_myseoul_program"
+    ]
+  },
+  {
+    "version": "20261002000400",
+    "name": "myseoul_program_ai",
+    "file": "supabase/migrations/20261002000400_myseoul_program_ai.sql",
+    "local_sha256": "d6079ee8fc552e77d95df51589c251bcf47470f70e5857ce33ed0df228dc5a80",
+    "history_statement_digest": "328b5d2c44d14fdfa4f402aea4ea344fa55493ee4b2d2531552c1cc62001a94c",
+    "comparison": "matched",
+    "previous": "20261002000300",
+    "ddl_hints": [
+      "machimoa_review.admin_review_candidate_action",
+      "machimoa_review.admin_review_item",
+      "machimoa_review.admin_review_snapshot",
+      "machimoa_review.admin_trash_lock",
+      "machimoa_review.canonical_source_id",
+      "machimoa_review.claim_processing_jobs",
+      "machimoa_review.myseoul_ai_check",
+      "machimoa_review.myseoul_refresh",
+      "machimoa_review.program_candidate_guard",
+      "machimoa_review.program_candidate_info",
+      "machimoa_review.program_candidate_inputs",
+      "machimoa_review.publish_curation_candidate",
+      "public.admin_myseoul_program_detail",
+      "public.admin_review_ai_queue",
+      "public.claim_myseoul_program_ai",
+      "public.fail_myseoul_program_ai",
+      "public.finish_myseoul_program_ai"
+    ]
+  },
+  {
+    "version": "20261003000000",
+    "name": "source_images",
+    "file": "supabase/migrations/20261003000000_source_images.sql",
+    "local_sha256": "721483c79d9a035eaac154eb300f7e18d863889ab668a31bb0452f7790ab122b",
+    "history_statement_digest": "f4de3380f1aeaa95fab9a459db5dcd1ac56e8738283b8bb59c626d4fab2af6a5",
+    "comparison": "matched",
+    "previous": "20261002000400",
+    "ddl_hints": [
+      "machimoa_review.project_published_source_image",
+      "machimoa_review.safe_source_image_url",
+      "public.curations"
+    ]
+  },
+  {
+    "version": "20261003000001",
+    "name": "myseoul_change_collection",
+    "file": "supabase/migrations/20261003000001_myseoul_change_collection.sql",
+    "local_sha256": "1a64253ef6bee3df899c656f4d094d6f57a0570b793166e7a67f54a20b15de9c",
+    "history_statement_digest": "fcff6b29630edd1a350764c6f7d4030fc900a1e659f7cd8b8212db5029d4c3af",
+    "comparison": "matched",
+    "previous": "20261003000000",
+    "ddl_hints": [
+      "machimoa_review.myseoul_change_function_backup",
+      "machimoa_review.myseoul_change_reviews",
+      "machimoa_review.myseoul_collection_cursor",
+      "machimoa_review.myseoul_content",
+      "machimoa_review.myseoul_content_hash",
+      "machimoa_review.myseoul_merge_facts",
+      "machimoa_review.myseoul_refresh",
+      "machimoa_review.myseoul_review_matches",
+      "machimoa_review.program_candidate_guard",
+      "machimoa_review.program_candidate_guard_before_myseoul_changes",
+      "machimoa_review.program_candidate_info",
+      "machimoa_review.program_candidate_info_before_myseoul_changes",
+      "public.admin_myseoul_review_change",
+      "public.finish_myseoul_collection",
+      "public.myseoul_collection_state",
+      "public.observe_myseoul_program"
+    ]
+  },
+  {
+    "version": "20261003000100",
+    "name": "myseoul_list_discovery",
+    "file": "supabase/migrations/20261003000100_myseoul_list_discovery.sql",
+    "local_sha256": "d7ce8955372a77061c2215a79c094cd108ed95a6c70107b8cf97513c135a9580",
+    "history_statement_digest": "8a4acee22f7437d9a90d1d24bc634e4a6924f6bbdd31d1f4e69c7c18eaf0922a",
+    "comparison": "matched",
+    "previous": "20261003000001",
+    "ddl_hints": [
+      "machimoa_review.myseoul_list_discoveries",
+      "machimoa_review.myseoul_list_run_state",
+      "public.discover_myseoul_list_page",
+      "public.finish_myseoul_list_collection",
+      "public.myseoul_pending_details",
+      "public.record_myseoul_detail_attempt"
+    ]
+  },
+  {
+    "version": "20261003000200",
+    "name": "myseoul_source_images",
+    "file": "supabase/migrations/20261003000200_myseoul_source_images.sql",
+    "local_sha256": "409186fc991eb7fc8ecae2f9fa631a774d02e16b9e1f1dcb30e6586a2395c78e",
+    "history_statement_digest": "34a85e1526a248d3fbe114e0213fed08b2084805287abef8d96628949e40bb1a",
+    "comparison": "matched",
+    "previous": "20261003000100",
+    "ddl_hints": [
+      "machimoa_review.project_published_source_image"
+    ]
+  },
+  {
+    "version": "20261003000300",
+    "name": "myseoul_candidate_images",
+    "file": "supabase/migrations/20261003000300_myseoul_candidate_images.sql",
+    "local_sha256": "4159bbc34629266edca47919e132802a3c1f633f501abb975c9e2247ce99f753",
+    "history_statement_digest": "aa668cae5c849ac15bbd1f5b22c2fa0a6c43bad7bb21f8bcc606132f909b04c9",
+    "comparison": "matched",
+    "previous": "20261003000200",
+    "ddl_hints": [
+      "machimoa_review.curation_candidates",
+      "machimoa_review.myseoul_image_function_backup",
+      "machimoa_review.project_published_source_image",
+      "public.admin_myseoul_save_candidate_image"
+    ]
+  },
+  {
+    "version": "20261003000400",
+    "name": "myseoul_review_simplify",
+    "file": "supabase/migrations/20261003000400_myseoul_review_simplify.sql",
+    "local_sha256": "929e9b11f9e999337534e6256e6d9d675a203b94fe8b3314a62ef6ada74a0ae3",
+    "history_statement_digest": "4e846de292e0444931f2bdd6b109617ba96101993bc8ae48383eb776b351a5ff",
+    "comparison": "matched",
+    "previous": "20261003000300",
+    "ddl_hints": [
+      "machimoa_review.myseoul_fact_edits",
+      "public.admin_myseoul_program_save_v2"
+    ]
+  },
+  {
+    "version": "20261003000500",
+    "name": "admin_review_trash_dismiss",
+    "file": "supabase/migrations/20261003000500_admin_review_trash_dismiss.sql",
+    "local_sha256": "b761793ce41ee0b883c74c804325a852df05f5ca5b90390eb787324d7cbed53d",
+    "history_statement_digest": "7514fbe2489fbb9c048499190756c48aed3c0cef6fc18f2fe6458370d506c2b5",
+    "comparison": "matched",
+    "previous": "20261003000400",
+    "ddl_hints": [
+      "machimoa_review.admin_trash_block_dismissed_restore",
+      "machimoa_review.admin_trash_dismiss_requests",
+      "machimoa_review.admin_trash_dismiss_version",
+      "machimoa_review.admin_trash_dismissals",
+      "public.admin_review_trash_dismiss",
+      "public.admin_review_trash_dismiss_preview"
+    ]
+  },
+  {
+    "version": "20261004000000",
+    "name": "myseoul_ai_pre_application",
+    "file": "supabase/recovery/archive/20261004000000_myseoul_ai_pre_application.sql",
+    "local_sha256": "9cf718e59feb510ef8e104168602dcdae17119db75d9292d9b0cfb3b7e1c69e0",
+    "history_statement_digest": "2831c9fd88954401a703cd47f29e8578e7df2ec266bd322053a3ca98320fc912",
+    "comparison": "matched",
+    "previous": "20261003000500",
+    "ddl_hints": [
+      "machimoa_review.myseoul_ai_preparation_backup",
+      "machimoa_review.myseoul_ai_preparation_check",
+      "machimoa_review.myseoul_ai_ready"
+    ]
+  },
+  {
+    "version": "20261004000100",
+    "name": "myseoul_candidate_notice_input",
+    "file": "supabase/recovery/archive/20261004000100_myseoul_candidate_notice_input.sql",
+    "local_sha256": "bf4c96e2bc48dfc30d3b985224e7c46c3ebbbc4f6694dec9e1b26b53958cb8ac",
+    "history_statement_digest": "d9f5db72f458be5f0b0c1599a188330e08d10e9dd9463032dc63857d1bc6a1f9",
+    "comparison": "matched",
+    "previous": "20261004000000",
+    "ddl_hints": [
+      "public.admin_myseoul_candidate_notice_input"
+    ]
+  },
+  {
+    "version": "20261005000000",
+    "name": "common_pre_application_publish",
+    "file": "supabase/recovery/archive/20261005000000_common_pre_application_publish.sql",
+    "local_sha256": "edae05af1aac71bdef87c868e3c7d4c861f916d6c2dbc81f1ea44d94d48eb9a6",
+    "history_statement_digest": "5684269f650e3215faada547158dd61a2739e09e1dff337a95d21ac5a9a8e3cf",
+    "comparison": "matched",
+    "previous": "20261004000100",
+    "ddl_hints": [
+      "machimoa_review.pre_application_publish_backup",
+      "machimoa_review.publication_temporal_ready"
+    ]
+  },
+  {
+    "version": "20261005055032",
+    "name": "myseoul_venue_confirmation",
+    "file": "supabase/recovery/archive/20261005055032_myseoul_venue_confirmation.sql",
+    "local_sha256": "c3b64f7d6eaf22c780bb20b9f92d2121f88865eb15b5a74c8706469760a20c73",
+    "history_statement_digest": "b66343a282a5d25528f10287f0f2960e95e4d74a67b393be957a17658a205e0b",
+    "comparison": "matched",
+    "previous": "20261005000000",
+    "ddl_hints": [
+      "machimoa_review.myseoul_activity_confirmed",
+      "machimoa_review.myseoul_fact_edits",
+      "machimoa_review.myseoul_venue_confirmation_backup"
+    ]
+  },
+  {
+    "version": "20261006022909",
+    "name": "myseoul_plain_text_heading",
+    "file": "supabase/recovery/archive/20261006022909_myseoul_plain_text_heading.sql",
+    "local_sha256": "813efbcb6a800008d6c1c40216a63e74525353fef527f35240126481af8b6dc5",
+    "history_statement_digest": "150b15c798f895515ee729e53c99175a52e7c8e9d6921d89fa63d2f88f6263ca",
+    "comparison": "matched",
+    "previous": "20261005055032",
+    "ddl_hints": [
+      "machimoa_review.myseoul_has_markup",
+      "machimoa_review.myseoul_plain_text_heading_backup"
+    ]
+  },
+  {
+    "version": "20261006051000",
+    "name": "admin_operations_myseoul_trash",
+    "file": "supabase/recovery/archive/20261006051000_admin_operations_myseoul_trash.sql",
+    "local_sha256": "8794418b4d74bd4b58c51710284dbce9439c89be691236261d922d5def4fc57a",
+    "history_statement_digest": "6cacb9d9e5a6600b87e8dabe37004b316e834124d376581bb5158b779b327221",
+    "comparison": "matched",
+    "previous": "20261006022909",
+    "ddl_hints": [
+      "machimoa_review.admin_myseoul_exclude_before_trash",
+      "machimoa_review.admin_operations_trash_backup",
+      "machimoa_review.admin_trash_lock",
+      "machimoa_review.admin_trash_version",
+      "machimoa_review.myseoul_ai_preparation_check",
+      "machimoa_review.myseoul_publication_check",
+      "machimoa_review.myseoul_refresh",
+      "machimoa_review.myseoul_restored_result",
+      "public.admin_myseoul_program_detail",
+      "public.admin_myseoul_program_exclude",
+      "public.admin_myseoul_program_save_v2",
+      "public.admin_review_exclude_reason",
+      "public.admin_review_restore",
+      "public.admin_review_trash"
+    ]
+  },
+  {
+    "version": "20261006090222",
+    "name": "reviewed_content_temporal_processing",
+    "file": "supabase/recovery/archive/20261006090222_reviewed_content_temporal_processing.sql",
+    "local_sha256": "4af5105ffd97b54d693edf2165ebfdaa9fd4f0c4e6b099175e4d5d99df6826da",
+    "history_statement_digest": "7cfaa9f047fc3015d8cf72adba7054df4d057076ec8296f9e70918d75ac22e3c",
+    "comparison": "matched",
+    "previous": "20261006051000",
+    "ddl_hints": [
+      "machimoa_review.myseoul_ai_ready",
+      "machimoa_review.program_ai_check",
+      "machimoa_review.program_candidate_info",
+      "machimoa_review.program_candidate_info_before_myseoul_changes",
+      "machimoa_review.program_publication_check",
+      "machimoa_review.program_refresh",
+      "machimoa_review.publication_temporal_ready",
+      "machimoa_review.reviewed_temporal_backup"
+    ]
+  },
+  {
+    "version": "20261007090144",
+    "name": "content_filter_contract",
+    "file": "supabase/migrations/20261007090144_content_filter_contract.sql",
+    "local_sha256": "14ccc14278d9a8dfc77d9802b2321a448495efa0c73761ce1353ebdd522ee7d6",
+    "history_statement_digest": "c3ae85367ae39e08442e2b2d150e8ff84953b580cc95abf920e5ebff20c90af2",
+    "comparison": "matched",
+    "previous": "20261006090222",
+    "ddl_hints": [
+      "machimoa_review.admin_review_item",
+      "machimoa_review.admin_review_snapshot",
+      "machimoa_review.candidate_content_filters",
+      "machimoa_review.claim_processing_jobs",
+      "machimoa_review.content_filter_after_facts",
+      "machimoa_review.content_filter_binding",
+      "machimoa_review.content_filter_candidate_approve",
+      "machimoa_review.content_filter_candidate_capture",
+      "machimoa_review.content_filter_candidate_info",
+      "machimoa_review.content_filter_category",
+      "machimoa_review.content_filter_claim_capture",
+      "machimoa_review.content_filter_claim_context",
+      "machimoa_review.content_filter_claim_inputs",
+      "machimoa_review.content_filter_consistent",
+      "machimoa_review.content_filter_day",
+      "machimoa_review.content_filter_district",
+      "machimoa_review.content_filter_edits",
+      "machimoa_review.content_filter_endpoint",
+      "machimoa_review.content_filter_fact_values",
+      "machimoa_review.content_filter_function_backup",
+      "machimoa_review.content_filter_info",
+      "machimoa_review.content_filter_installed_objects",
+      "machimoa_review.content_filter_missing",
+      "machimoa_review.content_filter_observe",
+      "machimoa_review.content_filter_publish",
+      "machimoa_review.content_filter_ready",
+      "machimoa_review.content_filter_recurrence",
+      "machimoa_review.content_filter_review_sync",
+      "machimoa_review.content_filter_validate",
+      "machimoa_review.myseoul_ai_preparation_check",
+      "machimoa_review.myseoul_refresh",
+      "machimoa_review.program_ai_check",
+      "machimoa_review.program_refresh",
+      "machimoa_review.publish_curation_candidate",
+      "machimoa_review.source_item_content_filters",
+      "public.admin_content_filter_detail",
+      "public.admin_content_filter_save",
+      "public.admin_myseoul_program_detail",
+      "public.admin_myseoul_review_change",
+      "public.admin_program_detail",
+      "public.admin_program_list",
+      "public.admin_review_save_candidate",
+      "public.admin_review_save_facts",
+      "public.cf_base_pub_admin_myseoul_program_detail",
+      "public.cf_base_pub_admin_myseoul_review_change",
+      "public.cf_base_pub_admin_program_detail",
+      "public.cf_base_pub_admin_review_save_candidate",
+      "public.cf_base_pub_admin_review_save_facts",
+      "public.cf_base_pub_enqueue_curation_candidate",
+      "public.cf_base_pub_upsert_source_observations_v4",
+      "public.claim_myseoul_program_ai",
+      "public.claim_seoul_program_ai",
+      "public.curations",
+      "public.enqueue_curation_candidate",
+      "public.finish_content_filter_ai",
+      "public.finish_myseoul_program_ai",
+      "public.finish_seoul_program_ai",
+      "public.observe_myseoul_program",
+      "public.observe_seoul_program",
+      "public.upsert_source_observations_v4"
+    ]
+  },
+  {
+    "version": "20261007115846",
+    "name": "content_filter_registration_attempts",
+    "file": "supabase/migrations/20261007115846_content_filter_registration_attempts.sql",
+    "local_sha256": "644e47dd512d232323d1a5b36e378dbaeedbde7f3382b45e2a33ce6333117e5b",
+    "history_statement_digest": "f3a77299a8066fb69557305fa31e18d3747d9c462c69febc46fe2444718a4694",
+    "comparison": "matched",
+    "previous": "20261007090144",
+    "ddl_hints": [
+      "machimoa_review.claim_processing_jobs",
+      "machimoa_review.content_filter_after_facts",
+      "machimoa_review.content_filter_consistent",
+      "machimoa_review.content_filter_enrollments",
+      "machimoa_review.content_filter_gap_backup",
+      "machimoa_review.content_filter_gap_installed",
+      "machimoa_review.content_filter_observe",
+      "machimoa_review.content_filter_ready",
+      "machimoa_review.content_filter_register_pending",
+      "public.fail_content_filter_ai",
+      "public.observe_myseoul_program",
+      "public.observe_seoul_program",
+      "public.upsert_source_observations_v4"
+    ]
+  },
+  {
+    "version": "20261008142938",
+    "name": "saved_all_categories_count",
+    "file": "supabase/migrations/20261008142938_saved_all_categories_count.sql",
+    "local_sha256": "4ffee07fd8c6826c0fc8da2ca90ecf96e7275722d9897ae50d410b8a134f2b98",
+    "history_statement_digest": "5cb5c52fd968aacc578e100a161cf7fe613c8dec9c9a5e1132c484b69f2feac4",
+    "comparison": "matched",
+    "previous": "20261007115846",
+    "ddl_hints": [
+      "machimoa_saved.is_savable",
+      "machimoa_saved.public_information_count",
+      "machimoa_saved.saved_count_contract_backup",
+      "public.saved_information_count"
+    ]
+  },
+  {
+    "version": "20261009044659",
+    "name": "resident_codes_comments",
+    "file": "supabase/migrations/20261009044659_resident_codes_comments.sql",
+    "local_sha256": "e747b10e2da544cb199e54f1a6561692e330e7b8b26e30a38b890b13a8a69aca",
+    "history_statement_digest": "c81e7c85bea018b89652479221f93e86ad92f807ac9213d9650d59e8542778c0",
+    "comparison": "different",
+    "previous": "20261008142938",
+    "ddl_hints": [
+      "machimoa_comments.comments",
+      "machimoa_comments.create_comment",
+      "machimoa_comments.hide_comment",
+      "machimoa_comments.install_guard",
+      "machimoa_comments.list",
+      "machimoa_comments.normalize_body",
+      "machimoa_comments.prepare",
+      "machimoa_comments.purge_hidden",
+      "machimoa_comments.remove_comment",
+      "machimoa_comments.request_state",
+      "machimoa_comments.requests",
+      "machimoa_comments.require_content",
+      "machimoa_comments.residents",
+      "public.admin_hide_information_comment",
+      "public.create_information_comment",
+      "public.information_comment_request_state",
+      "public.list_information_comments",
+      "public.prepare_comment_resident",
+      "public.purge_expired_hidden_information_comments",
+      "public.remove_information_comment"
+    ]
+  },
+  {
+    "version": "20261009094745",
+    "name": "resident_codes_numeric_five",
+    "file": "supabase/migrations/20261009094745_resident_codes_numeric_five.sql",
+    "local_sha256": "bf13dd6ef58b930790eea689412a28d0a6532c04ea0328e6bec888063123c8e2",
+    "history_statement_digest": "2f279dec01bb53beea0a941f847d6edc41440f6b74b3bcf16da71a876d97902f",
+    "comparison": "matched",
+    "previous": "20261009044659",
+    "ddl_hints": [
+      "machimoa_comments.numeric_code_backup",
+      "machimoa_comments.numeric_code_guard",
+      "machimoa_comments.numeric_records_fingerprint",
+      "machimoa_comments.prepare",
+      "machimoa_comments.random_numeric_code",
+      "machimoa_comments.residents"
+    ]
+  },
+  {
+    "version": "20261009120957",
+    "name": "20261009103737_comment_threads_count",
+    "file": "supabase/migrations/20261009120957_20261009103737_comment_threads_count.sql",
+    "local_sha256": "3fc872cb71e3e98a8e093e239edfb80b7f0c37fc4ab58cf6417367e715d70ddb",
+    "history_statement_digest": "61f8310d66601cbcd71ea635c1469534f05aeb7b8f29700105e9d0e970fa4c21",
+    "comparison": "matched",
+    "previous": "20261009094745",
+    "ddl_hints": [
+      "machimoa_comments.comments",
+      "machimoa_comments.create_comment",
+      "machimoa_comments.create_thread_comment",
+      "machimoa_comments.list",
+      "machimoa_comments.public_count",
+      "machimoa_comments.thread_guard",
+      "machimoa_comments.thread_list",
+      "machimoa_comments.validate_parent",
+      "public.count_information_comments",
+      "public.create_information_comment_reply",
+      "public.list_information_comment_replies",
+      "public.list_information_comment_threads"
+    ]
+  },
+  {
+    "version": "20261010061120",
+    "name": "20261010013000_review_reclassification",
+    "file": "supabase/migrations/20261010013000_review_reclassification.sql",
+    "local_sha256": "1d2958c4904f46037c1eaa4ca74d668537eac8b61d84bca1a2acb618d93ed8bc",
+    "history_statement_digest": "771c899d3705c065c72e78fa9f114bd17c01671b3e2a96b6229d1c5f7d3deb44",
+    "comparison": "matched",
+    "previous": "20261009120957",
+    "ddl_hints": [
+      "machimoa_review.admin_review_snapshot",
+      "machimoa_review.claim_processing_jobs",
+      "machimoa_review.classification_candidate_guard",
+      "machimoa_review.classification_candidate_update",
+      "machimoa_review.classification_claim_guard",
+      "machimoa_review.classification_filter_missing",
+      "machimoa_review.classification_function_backup",
+      "machimoa_review.classification_gate",
+      "machimoa_review.classification_initial",
+      "machimoa_review.classification_installed_objects",
+      "machimoa_review.classification_native",
+      "machimoa_review.classification_publication",
+      "machimoa_review.classification_ready",
+      "machimoa_review.classification_reasons",
+      "machimoa_review.classification_source",
+      "machimoa_review.classification_table_metadata",
+      "machimoa_review.classification_validate",
+      "machimoa_review.content_filter_candidate_approve",
+      "machimoa_review.content_filter_candidate_info",
+      "machimoa_review.content_filter_category",
+      "machimoa_review.content_filter_info",
+      "machimoa_review.content_filter_publish",
+      "machimoa_review.content_filter_ready",
+      "machimoa_review.program_candidate_guard",
+      "machimoa_review.program_candidate_info",
+      "machimoa_review.publish_curation_candidate",
+      "machimoa_review.review_classification_candidates",
+      "machimoa_review.review_classification_claims",
+      "machimoa_review.review_classification_history",
+      "machimoa_review.review_classification_publications",
+      "machimoa_review.review_classifications",
+      "public.admin_myseoul_program_detail",
+      "public.admin_program_detail",
+      "public.admin_review_apply_public_classification",
+      "public.admin_review_classification_detail",
+      "public.admin_review_reclassify",
+      "public.cl_base_pub_admin_myseoul_program_detail",
+      "public.cl_base_pub_admin_program_detail",
+      "public.claim_reclassified_content_ai",
+      "public.finish_reclassified_content_ai",
+      "public.reclassified_content_ai_status"
+    ]
+  },
+  {
+    "version": "20261010085403",
+    "name": "20261010065809_myseoul_residence_review",
+    "file": "supabase/migrations/20261010065809_myseoul_residence_review.sql",
+    "local_sha256": "720bb230545bc88da8d99f1fcac8fb040bbe75dec2df35d654bbe289d20a61d4",
+    "history_statement_digest": "045f4717d8fbf42a390a94be2300b3e2719f19dbe8a901a3ca61d2cda0e787d1",
+    "comparison": "matched",
+    "previous": "20261010061120",
+    "ddl_hints": [
+      "machimoa_review.invalidate_myseoul_residence",
+      "machimoa_review.myseoul_residence_confirmed",
+      "machimoa_review.myseoul_residence_context",
+      "machimoa_review.myseoul_residence_reviews",
+      "machimoa_review.residence_function_backup",
+      "machimoa_review.residence_installed_objects",
+      "public.admin_myseoul_residence_confirm"
+    ]
+  },
+  {
+    "version": "20261010085417",
+    "name": "20261010075650_program_application_required",
+    "file": "supabase/migrations/20261010075650_program_application_required.sql",
+    "local_sha256": "a955ddc40e28d51e97ff89d9e3fd44bb21bf840ff76850dab7ad2f9677988e65",
+    "history_statement_digest": "0fdee83a9e43aae5e0699a1d9b511cdfcb6e7c2d2318b8f05559055bc4d093db",
+    "comparison": "matched",
+    "previous": "20261010085403",
+    "ddl_hints": [
+      "machimoa_review.classification_filter_missing",
+      "machimoa_review.classification_ready",
+      "machimoa_review.classification_validate",
+      "machimoa_review.content_filter_missing",
+      "machimoa_review.program_dates_dirty",
+      "machimoa_review.program_dates_install",
+      "public.admin_content_filter_save",
+      "public.admin_review_classification_detail"
+    ]
+  },
+  {
+    "version": "20261010113015",
+    "name": "20261010095636_review_input_continuity",
+    "file": "supabase/migrations/20261010095636_review_input_continuity.sql",
+    "local_sha256": "6aa3ffcaf788f646c227e9dc83a67bf735d6e8af3c6d5429303f81372647bc5d",
+    "history_statement_digest": "142e9afd9607b29b2bd401e6cc1933fcd24b3d1d092f3d30e53128aff8a6042d",
+    "comparison": "matched",
+    "previous": "20261010085417",
+    "ddl_hints": [
+      "machimoa_review.classification_draft",
+      "machimoa_review.classification_initial",
+      "machimoa_review.review_continuity_dirty",
+      "machimoa_review.review_continuity_install",
+      "public.admin_review_classification_detail"
+    ]
+  },
+  {
+    "version": "20261010114421",
+    "name": "20261010114109_review_continuity_guard_where",
+    "file": "supabase/migrations/20261010114109_review_continuity_guard_where.sql",
+    "local_sha256": "3e367b4ef74eda054042952955c360e2e389a9a1e0b0d8f8fe92b5173a75e6dc",
+    "history_statement_digest": "c3726377b39e7b31ac323b4f4b418ba1c692c357eb7efd3e190731d142a75d67",
+    "comparison": "matched",
+    "previous": "20261010113015",
+    "ddl_hints": [
+      "machimoa_review.review_continuity_dirty"
+    ]
+  },
+  {
+    "version": "20261010123041",
+    "name": "20261010115536_review_classification_flow",
+    "file": "supabase/migrations/20261010115536_review_classification_flow.sql",
+    "local_sha256": "0c9fafb448cc5cb25d3f3e4f4d1c9f679e5df555360f259d5133c5e97a804b6a",
+    "history_statement_digest": "dc57f1f0db775debf5534a783c3e713035d7f0668632af0ff78a5e1949b9257b",
+    "comparison": "matched",
+    "previous": "20261010114421",
+    "ddl_hints": [
+      "machimoa_review.classification_flow_dirty",
+      "machimoa_review.classification_flow_install",
+      "machimoa_review.classification_reasons",
+      "machimoa_review.classification_validate"
+    ]
+  },
+  {
+    "version": "20261010140457",
+    "name": "myseoul_review_confirmations",
+    "file": "supabase/migrations/20261010132530_myseoul_review_confirmations.sql",
+    "local_sha256": "8db34cedcf769b2d466a3251ac4f660e3f91620568d15d5b0a41fb52e1968bf9",
+    "history_statement_digest": "3307d39c3f038fa05c1f181a79828f055fcf1e517e0b8a2e242cb1cf5441d458",
+    "comparison": "matched",
+    "previous": "20261010123041",
+    "ddl_hints": [
+      "machimoa_review.classification_reasons",
+      "machimoa_review.myseoul_body_confirmed",
+      "machimoa_review.myseoul_confirmation_dirty",
+      "machimoa_review.myseoul_confirmation_install",
+      "machimoa_review.myseoul_evaluate",
+      "machimoa_review.myseoul_reason_fields",
+      "machimoa_review.myseoul_region_confirmed",
+      "machimoa_review.myseoul_review_body_ready",
+      "machimoa_review.myseoul_review_confirmations",
+      "public.admin_myseoul_activity_confirm",
+      "public.admin_myseoul_body_confirm",
+      "public.admin_myseoul_program_detail"
+    ]
+  },
+  {
+    "version": "20261011094455",
+    "name": "admin_published_body_edit",
+    "file": "supabase/migrations/20261011085348_admin_published_body_edit.sql",
+    "local_sha256": "6436b134e3f587bdd77c7178bbf5ecb6a2ead92fc053695e00f31c7375bae6ef",
+    "history_statement_digest": "86a6b3e639186033d6951bbfc0f4df84fe08f720a46296c363060257129c0cd3",
+    "comparison": "matched",
+    "previous": "20261010140457",
+    "ddl_hints": [
+      "machimoa_review.published_body_edits",
+      "public.admin_review_published_detail",
+      "public.admin_review_published_list",
+      "public.admin_review_save_published_body"
+    ]
+  },
+  {
+    "version": "20261011143611",
+    "name": "seoul_new_only_activity_confirmation",
+    "file": "supabase/migrations/20261011143611_seoul_new_only_activity_confirmation.sql",
+    "local_sha256": "28db83412d25d15b34290f146622587e0dcbc06cf374dd6fd76d6b35bfd63204",
+    "history_statement_digest": "13eefcc45f796f2ea6d3c9dc2807c213b0eef98d23182daefe2a3b3972633e11",
+    "comparison": "matched",
+    "previous": "20261011094455",
+    "ddl_hints": [
+      "machimoa_review.cf_base_program_refresh",
+      "machimoa_review.classification_reasons",
+      "machimoa_review.program_ai_check",
+      "machimoa_review.program_candidate_info_before_myseoul_changes",
+      "machimoa_review.program_evaluate",
+      "machimoa_review.program_evaluate_reviewed",
+      "machimoa_review.program_evaluate_with_confirmation",
+      "machimoa_review.program_publication_check",
+      "machimoa_review.seoul_activity_binding",
+      "machimoa_review.seoul_activity_confirmations",
+      "machimoa_review.seoul_activity_confirmed",
+      "public.admin_program_activity_confirm",
+      "public.admin_program_detail",
+      "public.claim_seoul_program_ai",
+      "public.observe_seoul_program_new_only",
+      "public.seoul_base_admin_program_detail",
+      "public.seoul_collection_contract"
+    ]
+  },
+  {
+    "version": "20261012023108",
+    "name": "20261012014759_ai_queue_recheck_hold",
+    "file": "supabase/migrations/20261012014759_ai_queue_recheck_hold.sql",
+    "local_sha256": "c512b90a0e8ec83dd241e758c375f0a5070ccdeb7fed94628e0f3d468d49debb",
+    "history_statement_digest": "3bcc41c46e5737ebe193c7ef1e901b8522262e5a90453d271bd043fb240685ea",
+    "comparison": "matched",
+    "previous": "20261011143611",
+    "ddl_hints": [
+      "machimoa_review.ai_recheck_command",
+      "machimoa_review.ai_recheck_job_guard",
+      "machimoa_review.ai_recheck_pending",
+      "machimoa_review.ai_recheck_receipts",
+      "machimoa_review.ai_rechecks",
+      "public.admin_ai_queue_complete_recheck",
+      "public.admin_ai_queue_request_recheck",
+      "public.admin_ai_queue_review_detail",
+      "public.admin_myseoul_program_detail",
+      "public.admin_program_detail",
+      "public.admin_review_ai_queue",
+      "public.ai_recheck_base_myseoul_detail",
+      "public.ai_recheck_base_program_detail",
+      "public.ai_recheck_base_queue"
+    ]
+  },
+  {
+    "version": "20261012024405",
+    "name": "20261012023943_ai_queue_recheck_pending_review",
+    "file": "supabase/migrations/20261012023943_ai_queue_recheck_pending_review.sql",
+    "local_sha256": "7f651c5ad663461cce119ae2e7dbaf87795bee94c7b56458d80958104501cd1c",
+    "history_statement_digest": "f25eec4d29ebbba729afaf6261077aa47e7bb0bd93b4db99ef6ff10e61022974",
+    "comparison": "matched",
+    "previous": "20261012023108",
+    "ddl_hints": [
+      "public.admin_ai_queue_review_detail"
+    ]
+  },
+  {
+    "version": "20261012045638",
+    "name": "20261012035720_ai_queue_recheck_edit_exclude",
+    "file": "supabase/migrations/20261012035720_ai_queue_recheck_edit_exclude.sql",
+    "local_sha256": "7aafecd3fc77d3f8e2b9e5e83c4e949a58c71a7b4fbbb8905268b1a4d1b7b62b",
+    "history_statement_digest": "e10cc8ad0ca48539a90a5f37579b2164e797e31d34542baa60bd18741b42f0d9",
+    "comparison": "matched",
+    "previous": "20261012024405",
+    "ddl_hints": [
+      "machimoa_review.admin_myseoul_exclude_before_trash",
+      "machimoa_review.admin_program_exclude_before_trash",
+      "machimoa_review.admin_review_exclude_before_trash",
+      "machimoa_review.admin_review_item",
+      "machimoa_review.ai_queue_native_exclude_ready",
+      "machimoa_review.ai_recheck_command",
+      "machimoa_review.ai_recheck_edit_fields",
+      "machimoa_review.ai_recheck_edit_guard",
+      "machimoa_review.ai_recheck_receipts",
+      "machimoa_review.ai_rechecks",
+      "public.admin_ai_queue_exclude",
+      "public.admin_ai_queue_review_detail",
+      "public.admin_myseoul_program_detail",
+      "public.admin_myseoul_program_save_v2",
+      "public.admin_program_detail",
+      "public.admin_program_save",
+      "public.admin_review_exclude_reason",
+      "public.admin_review_save_facts"
+    ]
+  },
+  {
+    "version": "20261012064254",
+    "name": "20261012060021_seoul_delivery_filter_confirmation",
+    "file": "supabase/migrations/20261012060021_seoul_delivery_filter_confirmation.sql",
+    "local_sha256": "6b008f5766460438465fa028c98b545390a6cb67b5ae42cdeca2cda17cde2257",
+    "history_statement_digest": "8f9130e1d0450ea393db77bcd6f5409a87f07097bf3774a68238910066b7203f",
+    "comparison": "matched",
+    "previous": "20261012045638",
+    "ddl_hints": [
+      "public.admin_program_activity_confirm",
+      "public.admin_program_detail"
+    ]
+  },
+  {
+    "version": "20261012080150",
+    "name": "20261012071136_seoul_filter_fact_sync",
+    "file": "supabase/migrations/20261012071136_seoul_filter_fact_sync.sql",
+    "local_sha256": "a3f9783628e9aac0cb486b6b8e8000f483ec3de123bcbc2a3dfec6a14fad09e2",
+    "history_statement_digest": "20c78ce199f06b79379a3acb29823e73612a496eaa96de9c8e0b037d9a00dd11",
+    "comparison": "matched",
+    "previous": "20261012064254",
+    "ddl_hints": [
+      "machimoa_review.seoul_filter_facts_sync",
+      "public.admin_content_filter_save",
+      "public.admin_program_detail",
+      "public.seoul_before_filter_fact_sync"
+    ]
+  },
+  {
+    "version": "20261012101224",
+    "name": "20261012085122_optional_review_evidence",
+    "file": "supabase/migrations/20261012085122_optional_review_evidence.sql",
+    "local_sha256": "52b478e7ecfe38be31603d659bd61e6bbc11e9fdb17ecda77101ae173b457f1e",
+    "history_statement_digest": "20fc0a4a426fdbabd8b79ff4c6e05c6f802ca7b4dbb62f89997e4034a9a2231e",
+    "comparison": "matched",
+    "previous": "20261012080150",
+    "ddl_hints": [
+      "machimoa_review.classification_validate",
+      "machimoa_review.myseoul_evaluate",
+      "machimoa_review.myseoul_reason_fields",
+      "machimoa_review.program_evaluate_with_confirmation",
+      "public.admin_myseoul_program_save_v2",
+      "public.admin_program_save",
+      "public.admin_review_reclassify"
+    ]
+  },
+  {
+    "version": "20261012125727",
+    "name": "20261012114647_foreigner_program_filter",
+    "file": "supabase/migrations/20261012114647_foreigner_program_filter.sql",
+    "local_sha256": "456fe5740a29738441eb424510539bdf3ea9339d2cfd694e755fd8ecfdc98a8c",
+    "history_statement_digest": "1fd518553a5418e9f53cfe51278f7856f84af232e822c9143af3b978fb1b5a2c",
+    "comparison": "matched",
+    "previous": "20261012101224",
+    "ddl_hints": [
+      "machimoa_review.classification_filter_missing",
+      "machimoa_review.content_filter_validate",
+      "machimoa_review.seoul_before_filter_fact_sync",
+      "public.admin_content_filter_save"
+    ]
+  },
+  {
+    "version": "20261012153524",
+    "name": "seoul_reclassified_event_status",
+    "file": "supabase/migrations/20261012153524_seoul_reclassified_event_status.sql",
+    "local_sha256": "c121d63be02fccedebee1090fb47089c4170a756d9b6035d1c3edfc2b8853eb5",
+    "history_statement_digest": "c75af5680dae8f8a7f7a5377a38c823883c7fce782716407b8e5713f152ac748",
+    "comparison": "matched",
+    "previous": "20261012125727",
+    "ddl_hints": [
+      "machimoa_review.classification_reasons"
+    ]
+  },
+  {
+    "version": "20261013021205",
+    "name": "seoul_candidate_images",
+    "file": "supabase/migrations/20261013003454_seoul_candidate_images.sql",
+    "local_sha256": "d7d1bd985781b01513a276e1b186c700a68039dedc8aa33d9b4eeee963752762",
+    "history_statement_digest": "c91abcf5796d1f0217422a45037bfc29d7dc2c5773fab9c848ac2f80887aa953",
+    "comparison": "matched",
+    "previous": "20261012153524",
+    "ddl_hints": [
+      "machimoa_review.admin_review_item",
+      "machimoa_review.curation_candidates",
+      "machimoa_review.project_published_source_image",
+      "public.admin_review_save_candidate_image"
+    ]
+  },
+  {
+    "version": "20261013021216",
+    "name": "common_candidate_images",
+    "file": "supabase/migrations/20261013012432_common_candidate_images.sql",
+    "local_sha256": "e98656ccbe57ffbdb87f34a245572b41f80a700eb11cf8a6e9154f277b9e8b63",
+    "history_statement_digest": "de68c9c5ecb1cbb7e777d68d802b5da357bf2ff59d1031a4660643dd0e24dadd",
+    "comparison": "matched",
+    "previous": "20261013021205",
+    "ddl_hints": [
+      "machimoa_review.admin_review_item",
+      "machimoa_review.candidate_source_image_url",
+      "machimoa_review.curation_candidates",
+      "machimoa_review.project_published_source_image",
+      "public.admin_review_save_candidate_image"
+    ]
+  },
+  {
+    "version": "20261013070817",
+    "name": "seoul_expired_ai_recheck",
+    "file": "supabase/migrations/20261013070817_seoul_expired_ai_recheck.sql",
+    "local_sha256": "b089129e5c71ecac6deec6c57d13c2d79d4c4ac972304694472cb2c1bf5e947e",
+    "history_statement_digest": "6d7f02e06a26b98d91fd4563b1ae396e6f75c6067205e143b293a3670217d3fd",
+    "comparison": "matched",
+    "previous": "20261013021216",
+    "ddl_hints": [
+      "machimoa_review.seoul_expired_ai_attempt",
+      "machimoa_review.seoul_expired_ai_receipts",
+      "public.admin_ai_queue_review_detail",
+      "public.admin_seoul_ai_cancel_expired",
+      "public.seoul_expired_base_detail"
+    ]
+  },
+  {
+    "version": "20261013102829",
+    "name": "seoul_ai_no_retry",
+    "file": "supabase/migrations/20261013102829_seoul_ai_no_retry.sql",
+    "local_sha256": "98d535f74b7c732245cd19be569f2618ab1780f1671961beae920a334ea6fa8b",
+    "history_statement_digest": "67d9e71a6233be5561d799018c50e251ebed00b925df081967b7203625ba1ed4",
+    "comparison": "matched",
+    "previous": "20261013070817",
+    "ddl_hints": [
+      "machimoa_review.seoul_ai_no_retry_attempts",
+      "machimoa_review.seoul_ai_no_retry_record",
+      "machimoa_review.seoul_ai_no_retry_snapshot",
+      "public.admin_ai_queue_review_detail",
+      "public.claim_seoul_program_ai_no_retry",
+      "public.claim_seoul_reclassified_ai_no_retry",
+      "public.fail_seoul_ai_no_retry",
+      "public.fail_seoul_program_ai",
+      "public.seoul_no_retry_base_detail",
+      "public.seoul_no_retry_base_fail"
+    ]
+  },
+  {
+    "version": "20261015003350",
+    "name": "seoul_culture_external_url_validation",
+    "file": "supabase/migrations/20261014163727_seoul_culture_external_url_validation.sql",
+    "local_sha256": "d6bb7ce9da6e21d956837851a77a1227bea76adb6c514c702de9bd3b754a17ca",
+    "history_statement_digest": "2f1e9b6f613d966ff0caa480fcea248e7e91ef5ba8e34e5484e13f964b8dac41",
+    "comparison": "matched",
+    "previous": "20261013102829",
+    "ddl_hints": [
+      "machimoa_review.seoul_external_query_value",
+      "machimoa_review.seoul_program_url_valid"
+    ]
+  },
+  {
+    "version": "20261015034717",
+    "name": "seoul_review_value_link",
+    "file": "supabase/migrations/20261015021859_seoul_review_value_link.sql",
+    "local_sha256": "9d3fa335e76f08dba0d2975b5b963f77efd9ed868d27b9bb00a1d06083ba6408",
+    "history_statement_digest": "d3d866303f77229521827afa520e2157a64b115525e06976c566328f497eb485",
+    "comparison": "matched",
+    "previous": "20261015003350",
+    "ddl_hints": []
+  },
+  {
+    "version": "20261015052544",
+    "name": "ai_queue_execution_ready",
+    "file": "supabase/migrations/20261015050552_ai_queue_execution_ready.sql",
+    "local_sha256": "7a089b62412137519b582cf4ad52145aa875e61d8fd70cc984d5e3e797ecf0e8",
+    "history_statement_digest": "74a8f098f543e2c056c07d12f9a6d6119d28869f5454bab7349fd1acfa4ffa68",
+    "comparison": "matched",
+    "previous": "20261015034717",
+    "ddl_hints": [
+      "machimoa_review.ai_queue_executable"
+    ]
+  },
+  {
+    "version": "20261015100005",
+    "name": "seoul_same_period_reconfirmation",
+    "file": "supabase/migrations/20261015094041_seoul_same_period_reconfirmation.sql",
+    "local_sha256": "5b664642045bad0e5c3618bd7de77e52b8d46b79d0365ff2a4ac062a67016767",
+    "history_statement_digest": "7fe0f602bb2ddbd5562fe48781b5689671b7cd61148b62469acf9a0f63b3eb51",
+    "comparison": "matched",
+    "previous": "20261015052544",
+    "ddl_hints": [
+      "machimoa_review.seoul_same_period_supported",
+      "public.admin_program_save"
+    ]
+  },
+  {
+    "version": "20261015152404",
+    "name": "seoul_review_evidence_period_formats",
+    "file": "supabase/migrations/20261015131958_seoul_review_evidence_period_formats.sql",
+    "local_sha256": "944b1986532167d8c95506f03fa435e0a2d7d09e0543fd952ccd241fdb53d00f",
+    "history_statement_digest": "9becc9c2bc6e3f2258119550c5a3f2de5eba80addc7ff51d849af97f803a21ff",
+    "comparison": "matched",
+    "previous": "20261015100005",
+    "ddl_hints": [
+      "machimoa_review.seoul_same_period_supported"
+    ]
+  },
+  {
+    "version": "20261023133520",
+    "name": "20261023123507_home_card_colors",
+    "file": "supabase/migrations/20261023123507_home_card_colors.sql",
+    "local_sha256": "ce9e49cf5907109daa986cb18eea475177ba175ad8cd7de7db75c08dca910930",
+    "history_statement_digest": "2068340c130fbb38a4acfb0f87dca40f2389e00d8431cb0130add3e66d1b9166",
+    "comparison": "matched",
+    "previous": "20261015152404",
+    "ddl_hints": [
+      "machimoa_review.home_card_colors",
+      "machimoa_review.prepare_home_card_color",
+      "public.admin_home_color_claim",
+      "public.admin_home_color_finish",
+      "public.public_home_card_colors"
+    ]
+  },
+  {
+    "version": "20261024001825",
+    "name": "20261023234936_home_color_operator_choice",
+    "file": "supabase/migrations/20261023234936_home_color_operator_choice.sql",
+    "local_sha256": "ca5a6805d620e6b423e1503f3673f159368585201d63f638ef6f86f474ce563e",
+    "history_statement_digest": "db40c6e47694a94f0b84bc3eecdc3c6e63f7878be968b7f796eb9815eb22c0f1",
+    "comparison": "matched",
+    "previous": "20261023133520",
+    "ddl_hints": [
+      "machimoa_review.home_card_color_choices",
+      "machimoa_review.home_color_detail",
+      "public.admin_review_home_color",
+      "public.admin_review_set_home_color",
+      "public.public_home_card_colors"
+    ]
+  },
+  {
+    "version": "20261024020124",
+    "name": "20261024013711_home_featured_pins",
+    "file": "supabase/migrations/20261024013711_home_featured_pins.sql",
+    "local_sha256": "14a0bdca65eb4d0f57fe60dbce330907af2d594bf748e2d76a84678ab42948c5",
+    "history_statement_digest": "fc00ff5232fcd98833f41fed8f18964ad8324026a3a4751eb973793ec34ac8ef",
+    "comparison": "different",
+    "previous": "20261024001825",
+    "ddl_hints": [
+      "machimoa_review.home_featured_detail",
+      "machimoa_review.home_featured_eligible",
+      "machimoa_review.home_featured_history",
+      "machimoa_review.home_featured_state",
+      "public.admin_review_home_featured",
+      "public.admin_review_set_home_featured",
+      "public.public_home_featured_pins"
+    ]
+  },
+  {
+    "version": "20261024020636",
+    "name": "20261024020322_home_featured_utf8_text",
+    "file": "supabase/migrations/20261024020322_home_featured_utf8_text.sql",
+    "local_sha256": "3bb0a3c567e52e3418d28b58c37171a57b3884660a224836fab5444e94c05fc4",
+    "history_statement_digest": "a69a2707ec833748e8d00b9355e1f692b82aa83f995f9a19a6223e87c5c5a290",
+    "comparison": "matched",
+    "previous": "20261024020124",
+    "ddl_hints": [
+      "machimoa_review.home_featured_detail"
+    ]
+  },
+  {
+    "version": "20261024021552",
+    "name": "20261024021227_home_featured_legacy_filter_compat",
+    "file": "supabase/migrations/20261024021227_home_featured_legacy_filter_compat.sql",
+    "local_sha256": "50e5ec80bdfde08d023964ad03ec0b695495cad52225df0650f18018a6162e03",
+    "history_statement_digest": "cf675a9850b38e7c21920972cad5a257c55481664efdc676c9c7a66ac81ad773",
+    "comparison": "matched",
+    "previous": "20261024020636",
+    "ddl_hints": [
+      "machimoa_review.home_featured_eligible"
+    ]
+  },
+  {
+    "version": "20261024060252",
+    "name": "20261024054210_home_color_area40_oneoff",
+    "file": "supabase/migrations/20261024054210_home_color_area40_oneoff.sql",
+    "local_sha256": "af9fd5a996d46b7578709c3cab11e04af5a614c9b39d5e92d20ddab5b95f5baa",
+    "history_statement_digest": "6e52e9220ac7202f55ecd65235fd2fe9ad2370ac83ede245cd2e0e50f575a7de",
+    "comparison": "matched",
+    "previous": "20261024021552",
+    "ddl_hints": [
+      "machimoa_review.home_color_area40_once",
+      "machimoa_review.home_color_detail",
+      "public.public_home_card_colors"
+    ]
+  },
+  {
+    "version": "20261028061419",
+    "name": "20261028042923_admin_living_articles",
+    "file": "supabase/migrations/20261028042923_admin_living_articles.sql",
+    "local_sha256": "da570b7e145f37c09f4a86a9b7ff7edc042707d8a8278b851c2b5c2e5df840bb",
+    "history_statement_digest": "79cb6291a5e866d2c196517a0b4156f719efec544de7ce08fb1b927e07d99f4f",
+    "comparison": "different",
+    "previous": "20261024060252",
+    "ddl_hints": [
+      "machimoa_review.living_articles",
+      "machimoa_review.living_cover_matches",
+      "machimoa_review.living_detail",
+      "machimoa_review.living_history",
+      "machimoa_review.living_image_assets",
+      "machimoa_review.living_image_meta",
+      "machimoa_review.living_receipts",
+      "machimoa_review.living_validate",
+      "public.admin_living_image",
+      "public.admin_living_image_read",
+      "public.admin_living_read",
+      "public.admin_living_write",
+      "public.curations",
+      "public.public_living_gallery",
+      "public.public_living_image"
+    ]
+  },
+  {
+    "version": "20261103122344",
+    "name": "20261103121330_restore_review_in_one_step",
+    "file": "supabase/migrations/20261103121330_restore_review_in_one_step.sql",
+    "local_sha256": "4f87b5adeab518f3a404422f0b70b373cb03176362af429cfbfd7863adb7733a",
+    "history_statement_digest": "6b1237a4e505b8c5aad175f39cf981024f16e89b247a751e4f625eb113c6a929",
+    "comparison": "matched",
+    "previous": "20261028061419",
+    "ddl_hints": [
+      "machimoa_review.admin_trash_current_item",
+      "machimoa_review.admin_trash_reevaluate",
+      "public.admin_content_filter_save",
+      "public.admin_filter_save_before_restore_flow",
+      "public.admin_review_restore"
+    ]
+  },
+  {
+    "version": "20261104004126",
+    "name": "seoul_ai_correction",
+    "file": "supabase/migrations/20261104004126_seoul_ai_correction.sql",
+    "local_sha256": "4ea19f5762a84fd193fd9159ba0ba9bf21cf024bb47cc19835d97f97da8f0057",
+    "history_statement_digest": "46a0cd6e45d6b85a12d7920ab5df8de0a08fe5a5ef8bdb21d9e04e862b719c64",
+    "comparison": "matched",
+    "previous": "20261103122344",
+    "ddl_hints": [
+      "machimoa_review.lock_seoul_ai_correction",
+      "machimoa_review.seoul_ai_correction_drafts",
+      "public.admin_request_seoul_ai_correction",
+      "public.admin_seoul_ai_correction_evidence",
+      "public.admin_seoul_ai_draft",
+      "public.claim_seoul_ai_correction",
+      "public.complete_seoul_ai_correction",
+      "public.fail_seoul_ai_with_draft"
+    ]
+  },
+  {
+    "version": "20261104031651",
+    "name": "seoul_ai_candidate_review",
+    "file": "supabase/migrations/20261104031651_seoul_ai_candidate_review.sql",
+    "local_sha256": "7e18becfd38118441142bb02a4e34f82381d8a72248450c11080cf7bd1f8d33c",
+    "history_statement_digest": "3be3c6e58029f5e7a653a78d86ada8f77764b3e8184c7ef822224b143ffb0d9f",
+    "comparison": "matched",
+    "previous": "20261104004126",
+    "ddl_hints": [
+      "machimoa_review.admin_review_candidate_action",
+      "machimoa_review.admin_review_events",
+      "machimoa_review.seoul_ai_candidate_reviews",
+      "public.admin_seoul_ai_candidate_review",
+      "public.finish_seoul_ai_candidate_review"
+    ]
+  },
+  {
+    "version": "20261111132015",
+    "name": "living_checked_on_label_encoding",
+    "file": "supabase/migrations/20261111132015_living_checked_on_label_encoding.sql",
+    "local_sha256": "b9817343859f46222b0d889457606270c7043f6b35ff8aa76426e02e10a069ad",
+    "history_statement_digest": "4f265366ade557665a9b8d28993ffbc8032aa7376be6b97c1e71940bfd2aae1a",
+    "comparison": "different",
+    "previous": "20261104031651",
+    "ddl_hints": []
+  },
+  {
+    "version": "20261117061332",
+    "name": "seoul_period_review_decisions",
+    "file": "supabase/migrations/20261117061332_seoul_period_review_decisions.sql",
+    "local_sha256": "0521aac56c9f63685eda02f2a6b070dd01559b76897674834335502e81aece54",
+    "history_statement_digest": "4468fe5bf7b8ccb8955c7c8e94c672378416091f3215f24707bc53bd38d6b38e",
+    "comparison": "matched",
+    "previous": "20261111132015",
+    "ddl_hints": [
+      "machimoa_review.program_save_decision",
+      "machimoa_review.seoul_annual_period",
+      "public.admin_program_period_decision",
+      "public.admin_program_save"
+    ]
+  },
+  {
+    "version": "20261117071728",
+    "name": "seoul_program_purpose_from_participation",
+    "file": "supabase/migrations/20261117071728_seoul_program_purpose_from_participation.sql",
+    "local_sha256": "c9084acd733ff975c3a4f1206e9bd09aba551ac69a98b886806f3e1028f4c954",
+    "history_statement_digest": "823105ad195df87ed1772b78f05ae95a45af1b754799ec41ac6514e165cdff3f",
+    "comparison": "matched",
+    "previous": "20261117061332",
+    "ddl_hints": [
+      "machimoa_review.content_filter_review_sync",
+      "machimoa_review.seoul_personal_program",
+      "machimoa_review.source_item_program_facts"
+    ]
+  },
+  {
+    "version": "20261117102024",
+    "name": "program_ai_terminal_failure",
+    "file": "supabase/migrations/20261117102024_program_ai_terminal_failure.sql",
+    "local_sha256": "3d5649142e07d13b237395a6ed6ecfd276c8f5088d97d87888cbf3f8f1cc220b",
+    "history_statement_digest": "af31981181f1dffaff1f7b2e02407bb83cf4f2d0184b2250509df98d19b079b7",
+    "comparison": "matched",
+    "previous": "20261117071728",
+    "ddl_hints": [
+      "machimoa_review.fail_program_no_retry",
+      "machimoa_review.program_no_retry_snapshot",
+      "machimoa_review.record_program_no_retry",
+      "machimoa_review.seoul_ai_no_retry_record",
+      "machimoa_review.seoul_ai_no_retry_snapshot",
+      "public.admin_ai_queue_review_detail",
+      "public.claim_myseoul_program_ai_no_retry",
+      "public.fail_myseoul_ai_no_retry",
+      "public.fail_myseoul_program_ai",
+      "public.fail_seoul_ai_no_retry",
+      "public.myseoul_no_retry_base_fail",
+      "public.program_terminal_base_detail"
+    ]
+  },
+  {
+    "version": "20261117114500",
+    "name": "program_ai_failure_detail",
+    "file": "supabase/migrations/20261117114500_program_ai_failure_detail.sql",
+    "local_sha256": "84dcfb2fd47575a384c25c69dc8be98dfd6cbbbccd5a763140a95f20d9a6c4fc",
+    "history_statement_digest": "bef4c110fc28a1092c1132da2f630108835aa7a0881f63fd10412037451a1c70",
+    "comparison": "matched",
+    "previous": "20261117102024",
+    "ddl_hints": [
+      "machimoa_review.fail_program_with_detail",
+      "machimoa_review.seoul_ai_no_retry_attempts",
+      "machimoa_review.valid_program_failure_detail",
+      "public.admin_ai_queue_review_detail",
+      "public.fail_myseoul_ai_no_retry",
+      "public.program_diagnostic_base_detail"
+    ]
+  },
+  {
+    "version": "20261117114501",
+    "name": "program_private_ai_outputs",
+    "file": "supabase/migrations/20261117114501_program_private_ai_outputs.sql",
+    "local_sha256": "fefe8b17cd14e488f7f523b06e8d3569a6dc8bad73486d1ca29ca011e546d0e5",
+    "history_statement_digest": "b1b37e2d886272e18cf8ca40ffe372dd46aa51ab5b350ffc3618fef93f03d28b",
+    "comparison": "matched",
+    "previous": "20261117114500",
+    "ddl_hints": [
+      "machimoa_review.seoul_ai_no_retry_attempts",
+      "public.admin_program_ai_private_draft",
+      "public.admin_seoul_ai_candidate_review",
+      "public.fail_program_ai_with_draft",
+      "public.finish_program_ai_candidate_review"
+    ]
+  },
+  {
+    "version": "20261117130359",
+    "name": "ai_queue_waiting_trash",
+    "file": "supabase/migrations/20261117130359_ai_queue_waiting_trash.sql",
+    "local_sha256": "6a99fd08583a07ce4129058f4289e70cb98b312600a626e81249e7f64a7e16ec",
+    "history_statement_digest": "29563ed6ad282a023c5136c09c02d44bd376385ce95a3e2c619ddd26ff99099c",
+    "comparison": "matched",
+    "previous": "20261117114501",
+    "ddl_hints": [
+      "machimoa_review.seoul_expired_base_detail"
+    ]
+  },
+  {
+    "version": "20261117132621",
+    "name": "ai_queue_period_ended_reason",
+    "file": "supabase/migrations/20261117132621_ai_queue_period_ended_reason.sql",
+    "local_sha256": "7e210af7a5120c79699fdbf6f2967260b185e256d03188779fa458bee8c205c5",
+    "history_statement_digest": "8bc4cf653dbae5813b0f562bd692bda73d0eddce1c9c300bcd46d47d724ac0d6",
+    "comparison": "matched",
+    "previous": "20261117130359",
+    "ddl_hints": [
+      "machimoa_review.admin_exclusion_episodes",
+      "machimoa_review.ai_recheck_receipts",
+      "public.admin_ai_queue_exclude",
+      "public.admin_review_exclude_reason"
+    ]
+  },
+  {
+    "version": "20261117143835",
+    "name": "seoul_failed_schedule_review",
+    "file": "supabase/migrations/20261117143835_seoul_failed_schedule_review.sql",
+    "local_sha256": "849a8720efb5f1fb099e6fc42d6ddf157a6490cd9505e5d6a46bd3fd9c74c266",
+    "history_statement_digest": "27b95cf591813032996548160b1dd4b6d1d3e103f70459261932c01417e9e609",
+    "comparison": "matched",
+    "previous": "20261117132621",
+    "ddl_hints": [
+      "public.admin_seoul_ai_failed_schedule",
+      "public.fail_seoul_ai_weekly_input"
+    ]
+  },
+  {
+    "version": "20261119095825",
+    "name": "seoul_preserve_confirmed_program_topic",
+    "file": "supabase/migrations/20261119095825_seoul_preserve_confirmed_program_topic.sql",
+    "local_sha256": "cc0b98db1cd52c62cf317ecfc6ed9ac86298b34d2b8d7a7e9ec3d88204c85b79",
+    "history_statement_digest": "b23f8d178e20744b3e7864753879bbc0bb2bd647637281f656d8eeb5c5d0dac3",
+    "comparison": "matched",
+    "previous": "20261117143835",
+    "ddl_hints": [
+      "machimoa_review.content_filter_after_facts"
+    ]
+  },
+  {
+    "version": "20261124002500",
+    "name": "seoul_image_alt_participation",
+    "file": "supabase/migrations/20261124002500_seoul_image_alt_participation.sql",
+    "local_sha256": "060c68fa4e2e1d95398a7754ea39c7a1eafa0beb44a711afe6e65d89ea6065e9",
+    "history_statement_digest": "6b61675a6d0031ee51801b34b96707e5792995ec1bff098f6271979139f3f6b9",
+    "comparison": "matched",
+    "previous": "20261119095825",
+    "ddl_hints": [
+      "machimoa_review.content_filter_review_sync",
+      "machimoa_review.seoul_program_source_participation"
+    ]
+  },
+  {
+    "version": "20261124150000",
+    "name": "program_response_hold",
+    "file": "supabase/migrations/20261124150000_program_response_hold.sql",
+    "local_sha256": "7324ac7c02d99910898610b83d34e1c24578b4fca23dbf913348884aa67f8aa5",
+    "history_statement_digest": "0e95ece1a8a0ed161f4f22880a24a4f545034a52e97085baa02d425dc8dcd14e",
+    "comparison": "matched",
+    "previous": "20261124002500",
+    "ddl_hints": [
+      "machimoa_review.seoul_ai_no_retry_attempts",
+      "public.hold_program_ai_response"
+    ]
+  },
+  {
+    "version": "20261125032553",
+    "name": "content_suitability_review",
+    "file": "supabase/migrations/20261125032553_content_suitability_review.sql",
+    "local_sha256": "52616d31240b28b69c1d6d815a0ba4755f33304553c91a1efda07604af06932c",
+    "history_statement_digest": "1f48958cfe4886d2ed1cc9441b0afb8a2db54158b9df507b4b78043ceab53215",
+    "comparison": "matched",
+    "previous": "20261124150000",
+    "ddl_hints": [
+      "machimoa_review.suitability_decisions",
+      "machimoa_review.suitability_items",
+      "machimoa_review.suitability_operator_decided",
+      "machimoa_review.suitability_runs",
+      "machimoa_review.suitability_snapshot",
+      "public.suitability_claim",
+      "public.suitability_exclude",
+      "public.suitability_freeze",
+      "public.suitability_release_unsent",
+      "public.suitability_report",
+      "public.suitability_save",
+      "public.suitability_start"
+    ]
+  },
+  {
+    "version": "20261125073000",
+    "name": "initial_classification_queue",
+    "file": "supabase/migrations/20261125073000_initial_classification_queue.sql",
+    "local_sha256": "cf3ceeceb082897c6bcf4ff8d38dd3f8d1b9ebca9b37bcbd4c473d592d10d68f",
+    "history_statement_digest": "17eddedd243f864a1dfbb0a7d8b33da8ad3b4dc288ba19d17125c1b90e4e57c5",
+    "comparison": "matched",
+    "previous": "20261125032553",
+    "ddl_hints": [
+      "machimoa_review.classification_queue_detail",
+      "public.admin_myseoul_program_detail",
+      "public.admin_program_detail",
+      "public.admin_queue_confirmed_classification",
+      "public.claim_queued_classification_no_retry",
+      "public.pre_queue_myseoul_detail",
+      "public.pre_queue_seoul_detail"
+    ]
+  },
+  {
+    "version": "20261125073001",
+    "name": "official_link_failure_detail",
+    "file": "supabase/migrations/20261125073001_official_link_failure_detail.sql",
+    "local_sha256": "7e6559b0551b5635aa75a13f4e68a64630e4685776a5b899216e5e16e3ca5e03",
+    "history_statement_digest": "b0fe23f907ebecb99794da98c30e56aa00373a22353444e7e7248e412476b8ed",
+    "comparison": "matched",
+    "previous": "20261125073000",
+    "ddl_hints": []
+  },
+  {
+    "version": "20261126060135",
+    "name": "suitability_current_stage",
+    "file": "supabase/migrations/20261126060135_suitability_current_stage.sql",
+    "local_sha256": "c7c752da1f2dd1c753d6490cf9944492bcceb6036f5c9b28182407da02474970",
+    "history_statement_digest": "38edaee46dce304df691b22b00dc2493b6bb5e81399ec9ae38775efc86e6ab3b",
+    "comparison": "matched",
+    "previous": "20261125073001",
+    "ddl_hints": [
+      "public.suitability_report"
+    ]
+  },
+  {
+    "version": "20261126104626",
+    "name": "program_outings",
+    "file": "supabase/migrations/20261126104626_program_outings.sql",
+    "local_sha256": "b787bd4d6704cbd6049242852abd64a3a9246c058800775b7c0faa29063e95ba",
+    "history_statement_digest": "a5ef6359c52e8ae9c465804e76f280b6cdf302d40fca80796c87ff9adc83e1b2",
+    "comparison": "matched",
+    "previous": "20261126060135",
+    "ddl_hints": [
+      "machimoa_review.admin_review_item",
+      "machimoa_review.admission_requires_booking",
+      "machimoa_review.candidate_program_outing",
+      "machimoa_review.curation_candidates",
+      "machimoa_review.program_session",
+      "machimoa_review.program_sessions",
+      "machimoa_review.project_program_outing",
+      "machimoa_review.valid_general_viewing",
+      "public.admin_review_save_candidate_viewing",
+      "public.curations"
+    ]
+  },
+  {
+    "version": "20261126142306",
+    "name": "suitability_active_exclusion_stage",
+    "file": "supabase/migrations/20261126142306_suitability_active_exclusion_stage.sql",
+    "local_sha256": "4c2b839826ffe88858d001fc35d646d1e55e1f52f64ebce773f27e2e655a765b",
+    "history_statement_digest": "e325a85861e8559ffa70de8b194c146793562ab116e94c509ecf0ffee5ea1893",
+    "comparison": "matched",
+    "previous": "20261126104626",
+    "ddl_hints": [
+      "public.suitability_report"
+    ]
+  },
+  {
+    "version": "20261127045726",
+    "name": "seoul_culture_portal_collection",
+    "file": "supabase/migrations/20261127045726_seoul_culture_portal_collection.sql",
+    "local_sha256": "b9321835e63fa0873208e00eded194274109ac6724be812508ff7b107fdffc6d",
+    "history_statement_digest": "59719bd01a371a31149500c18775a6dfb997ef208c21bac7d30936cf4fd0672b",
+    "comparison": "matched",
+    "previous": "20261126142306",
+    "ddl_hints": [
+      "machimoa_review.admin_review_item",
+      "machimoa_review.culture_portal_fetch_failures",
+      "machimoa_review.culture_portal_identity",
+      "machimoa_review.culture_portal_observations",
+      "machimoa_review.culture_portal_run_lock",
+      "public.culture_portal_collection_contract",
+      "public.observe_culture_portal_event",
+      "public.record_culture_portal_fetch_failure"
+    ]
+  },
+  {
+    "version": "20261130074830",
+    "name": "culture_portal_festival_review_evidence",
+    "file": "supabase/migrations/20261130074830_culture_portal_festival_review_evidence.sql",
+    "local_sha256": "89e2935a5bccfd753cc4824786bf4f37e5dc5a642d292c10438067836f6768ab",
+    "history_statement_digest": "7529379dd48240bef37260d21cc778831902f3b595f2224ff45ccc0018852c6a",
+    "comparison": "matched",
+    "previous": "20261127045726",
+    "ddl_hints": [
+      "machimoa_review.admin_review_item"
+    ]
+  },
+  {
+    "version": "20261201101700",
+    "name": "culture_portal_review_homepage",
+    "file": "supabase/migrations/20261201101700_culture_portal_review_homepage.sql",
+    "local_sha256": "0a2db84619cf49e02b2dca767c646b5c879e89fb830af7950713b2b8fc05c28e",
+    "history_statement_digest": "8d433a70cca1c7e4c0b80d0c9b54c1c231064ad0b3628658928d376e83439f59",
+    "comparison": "matched",
+    "previous": "20261130074830",
+    "ddl_hints": []
+  },
+  {
+    "version": "20261202115533",
+    "name": "review_assistance",
+    "file": "supabase/migrations/20261202115533_review_assistance.sql",
+    "local_sha256": "507c50c9e91d72168841ed5e479191f5bb5352972f0a7d2699dda0f2541f6799",
+    "history_statement_digest": "6bca49ba7e0b5b099d25ac7a658309cca9a30f59dd3a003ee67a9dac82933172",
+    "comparison": "matched",
+    "previous": "20261201101700",
+    "ddl_hints": [
+      "machimoa_review.assistance_eligible",
+      "machimoa_review.review_assistance",
+      "machimoa_review.review_assistance_selections",
+      "public.assistance_fact_input",
+      "public.assistance_finish",
+      "public.assistance_next",
+      "public.assistance_prepare",
+      "public.assistance_quality_claim",
+      "public.assistance_read",
+      "public.assistance_targets"
+    ]
+  },
+  {
+    "version": "20261204090000",
+    "name": "portal_festival_candidates",
+    "file": "supabase/migrations/20261204090000_portal_festival_candidates.sql",
+    "local_sha256": "cb300ca82e613ebb0cac5cca6e6971623acf5145c257dcdbd8a1d598161bd69f",
+    "history_statement_digest": "8ec6c906770d6f0565a2334be9d3a009da1b689bdb23219e1ece7c06aa5d1ba7",
+    "comparison": "matched",
+    "previous": "20261202115533",
+    "ddl_hints": [
+      "machimoa_review.portal_festival_reviews",
+      "public.admin_confirm_portal_festival",
+      "public.fail_portal_ai_no_retry"
+    ]
+  },
+  {
+    "version": "20261207051243",
+    "name": "portal_fact_review_progress",
+    "file": "supabase/migrations/20261207051243_portal_fact_review_progress.sql",
+    "local_sha256": "f945b9ec301648d1e0bfcbc838d519b22ee6b29befe29f7e2c5ef6ea4fe573a4",
+    "history_statement_digest": "d91a5b3b6fa66a82d4feab4c1fee859c2b9aac14a2019d6b800846e26aaf8f11",
+    "comparison": "matched",
+    "previous": "20261204090000",
+    "ddl_hints": [
+      "machimoa_review.portal_fact_progress",
+      "machimoa_review.portal_festival_reviews",
+      "public.admin_save_portal_fact_values"
+    ]
+  },
+  {
+    "version": "20261207055633",
+    "name": "portal_scoped_festival_hours",
+    "file": "supabase/migrations/20261207055633_portal_scoped_festival_hours.sql",
+    "local_sha256": "bc8a7b7ad8362273188f20fce88cf6adf3d988aa1ad67d18993fc3fe3be52531",
+    "history_statement_digest": "65b47b4a2def9c6509c311f55c14a23b19f5762b22fc5f64d807b33f671594bc",
+    "comparison": "matched",
+    "previous": "20261207051243",
+    "ddl_hints": [
+      "public.admin_confirm_portal_festival"
+    ]
+  },
+  {
+    "version": "20261207145713",
+    "name": "portal_candidate_session_notices",
+    "file": "supabase/migrations/20261207145713_portal_candidate_session_notices.sql",
+    "local_sha256": "eea5dc9605c6f8f81d40b4a0a52600fb2fe0a1eff7ed97151fe6b95b9bc1ad1e",
+    "history_statement_digest": "aed21da2874ea6c07f1c6fceb2e7d74296fa7ecdf8b2f4510388d08da0e937d4",
+    "comparison": "matched",
+    "previous": "20261207055633",
+    "ddl_hints": [
+      "machimoa_review.portal_festival_reviews",
+      "public.admin_portal_candidate_session_notices",
+      "public.admin_save_portal_session_review"
+    ]
+  },
+  {
+    "version": "20261208012235",
+    "name": "seoul_classified_participation",
+    "file": "supabase/migrations/20261208012235_seoul_classified_participation.sql",
+    "local_sha256": "1e7af39425c6f9128243f5d28c463a9a3e10b62303bd4d31eaf1b8cf1088c150",
+    "history_statement_digest": "93e8a4a4a811310969558a731cb912eea4d3c53c7a2891c76bcf6edfd0779e1b",
+    "comparison": "matched",
+    "previous": "20261207145713",
+    "ddl_hints": [
+      "machimoa_review.seoul_classified_participation",
+      "public.admin_program_detail",
+      "public.admin_save_classified_participation",
+      "public.before_classified_participation_detail"
+    ]
+  },
+  {
+    "version": "20261208015328",
+    "name": "ai_batch_quality_recovery",
+    "file": "supabase/migrations/20261208015328_ai_batch_quality_recovery.sql",
+    "local_sha256": "3bd63d136988bbde1c63bf3265893b9b7851c61e248927ca9bc4f07a1ccf8590",
+    "history_statement_digest": "32c231777a4fb383218d8838a97a2a96c3f7f0a532211043f1d015d124eff7b5",
+    "comparison": "matched",
+    "previous": "20261208012235",
+    "ddl_hints": [
+      "machimoa_review.review_assistance",
+      "machimoa_review.valid_program_failure_detail",
+      "public.assistance_batch_status",
+      "public.assistance_finish",
+      "public.assistance_quality_failed",
+      "public.assistance_quality_prepare",
+      "public.assistance_quality_take",
+      "public.assistance_read"
+    ]
+  },
+  {
+    "version": "20261208040628",
+    "name": "schedule_excerpt_quality_reconciliation",
+    "file": "supabase/migrations/20261208040628_schedule_excerpt_quality_reconciliation.sql",
+    "local_sha256": "d0a0a902e7ebb2924e2144b423cddff1c16adbc418b6a66c113de0a07c169990",
+    "history_statement_digest": "30569238bcbb2750e8738eb2c45c317bac34da7f0651d8e3c14d014251f7d896",
+    "comparison": "matched",
+    "previous": "20261208015328",
+    "ddl_hints": [
+      "machimoa_review.confirm_stopped_quality_run",
+      "machimoa_review.legacy_quality_recovery",
+      "machimoa_review.quality_run_stopped",
+      "machimoa_review.valid_program_failure_detail",
+      "public.assistance_quality_prepare",
+      "public.assistance_quality_take",
+      "public.assistance_read"
+    ]
+  },
+  {
+    "version": "20261208055100",
+    "name": "manual_translation_retry",
+    "file": "supabase/migrations/20261208055100_manual_translation_retry.sql",
+    "local_sha256": "632bbcd1df881e3b8aea7f1837551f3618da4b72cebcaff9b28c0451c0085f45",
+    "history_statement_digest": "7421e016a30497914fb73774c567b7ea3ed859918d97f2784005f8c85498733d",
+    "comparison": "matched",
+    "previous": "20261208040628",
+    "ddl_hints": [
+      "machimoa_review.ai_queue_executable",
+      "machimoa_review.translation_retry_claims",
+      "machimoa_review.translation_retry_evidence",
+      "machimoa_review.translation_retry_item",
+      "machimoa_review.translation_retry_runs",
+      "public.translation_retry_claim",
+      "public.translation_retry_list",
+      "public.translation_retry_prepare",
+      "public.translation_retry_start",
+      "public.translation_retry_status"
+    ]
+  },
+  {
+    "version": "20261208070610",
+    "name": "anchored_language_excerpt",
+    "file": "supabase/migrations/20261208070610_anchored_language_excerpt.sql",
+    "local_sha256": "9672f7de7e7823872f1a8c108b7d9cebe05d598296ed18590975a41e1c0ba165",
+    "history_statement_digest": "0af03d7a11d6610b064346d5fefa71761c51a5e31a8758ad4105c9dc146da2fd",
+    "comparison": "matched",
+    "previous": "20261208055100",
+    "ddl_hints": [
+      "machimoa_review.valid_program_failure_detail"
+    ]
+  },
+  {
+    "version": "20261208091904",
+    "name": "translation_excerpt_omission",
+    "file": "supabase/migrations/20261208091904_translation_excerpt_omission.sql",
+    "local_sha256": "ac4cd0054079662de7a02a9a3f4fdef665d908d3ed3a8a0f8b12ced3b586ab50",
+    "history_statement_digest": "64514cc859ea102c1e988eac8cfe8ee39323e9fd909ace930fe53a5e4f720237",
+    "comparison": "matched",
+    "previous": "20261208070610",
+    "ddl_hints": [
+      "machimoa_review.valid_program_failure_detail"
+    ]
+  },
+  {
+    "version": "20261208100817",
+    "name": "translation_language_context",
+    "file": "supabase/migrations/20261208100817_translation_language_context.sql",
+    "local_sha256": "693e8f623840fb19beaf5d148690c57dd9e252caf052bde9b5717e0d0746de2a",
+    "history_statement_digest": "460f334938de4eb2b7625cc8e77b770ffad3320f2ffb13a23aa849200673172f",
+    "comparison": "matched",
+    "previous": "20261208091904",
+    "ddl_hints": [
+      "machimoa_review.valid_program_failure_detail"
+    ]
+  },
+  {
+    "version": "20261209000001",
+    "name": "manual_candidate_quality",
+    "file": "supabase/migrations/20261209000001_manual_candidate_quality.sql",
+    "local_sha256": "f7cd8a40a389da775e59acb6aeb3dc747f9b74d18745ace08981df5eb23aaa2d",
+    "history_statement_digest": "38700af09ab54ba4277ef4f2be5d3bf48b34e532092fff48065a8b262bff0db3",
+    "comparison": "matched",
+    "previous": "20261208100817",
+    "ddl_hints": [
+      "machimoa_review.candidate_quality_context",
+      "machimoa_review.review_assistance_selections",
+      "public.assistance_quality_prepare",
+      "public.assistance_quality_take",
+      "public.assistance_read"
+    ]
+  },
+  {
+    "version": "20261209000003",
+    "name": "candidate_quality_batch",
+    "file": "supabase/migrations/20261209000003_candidate_quality_batch.sql",
+    "local_sha256": "071bcffc06b22f72803b37b7a005b984034a152af2db45f4637cc41a7561b147",
+    "history_statement_digest": "cf4b15606eff0bcfe2b734766e69eb78cb19b4a3375c028bfe4ce8c1c0b4e5ba",
+    "comparison": "matched",
+    "previous": "20261209000001",
+    "ddl_hints": [
+      "machimoa_review.candidate_quality_batch",
+      "public.quality_batch_catalog",
+      "public.quality_batch_claim",
+      "public.quality_batch_prepare",
+      "public.quality_batch_status",
+      "public.quality_batch_step",
+      "public.quality_batch_take"
+    ]
+  },
+  {
+    "version": "20261209000004",
+    "name": "candidate_editorial_evidence",
+    "file": "supabase/migrations/20261209000004_candidate_editorial_evidence.sql",
+    "local_sha256": "8893c9234326092876ef02f929c670b65149b8b41cfdb3c1f58b23487bc797a6",
+    "history_statement_digest": "4aad78ca81393e522a57ef78c37c99826977a26c02b7e3083b4f908597d12b23",
+    "comparison": "matched",
+    "previous": "20261209000003",
+    "ddl_hints": [
+      "machimoa_review.candidate_quality_context",
+      "machimoa_review.editorial_evidence",
+      "machimoa_review.editorial_rule_editions",
+      "machimoa_review.seoul_ai_no_retry_attempts",
+      "public.",
+      "public.quality_batch_catalog"
+    ]
+  },
+  {
+    "version": "20261209062613",
+    "name": "manual_candidate_rechecks",
+    "file": "supabase/migrations/20261209062613_manual_candidate_rechecks.sql",
+    "local_sha256": "58523ab4f962fda5f053efa1c1e3a249de0766267a2de5619f0c407ccdc23340",
+    "history_statement_digest": "ec07c0200b9e1dad38632678881253a5f9b3b6e437dc10e0a6560410fed4f328",
+    "comparison": "matched",
+    "previous": "20261209000004",
+    "ddl_hints": [
+      "machimoa_review.quality_history",
+      "machimoa_review.review_assistance",
+      "public.assistance_finish",
+      "public.assistance_quality_failed",
+      "public.assistance_quality_prepare",
+      "public.assistance_quality_take",
+      "public.assistance_read",
+      "public.quality_batch_catalog",
+      "public.quality_batch_prepare",
+      "public.quality_batch_status"
+    ]
+  },
+  {
+    "version": "20261209065300",
+    "name": "partial_candidate_quality",
+    "file": "supabase/migrations/20261209065300_partial_candidate_quality.sql",
+    "local_sha256": "cac704b0820b93535d31ef479e5ea454498e65ad7a1d61e388ecc16881bdf875",
+    "history_statement_digest": "bd7c5dce723d843116577a6269fbfe45e1aa8d8a6bdfa9358914405abdcbd0da",
+    "comparison": "matched",
+    "previous": "20261209062613",
+    "ddl_hints": [
+      "public.assistance_quality_take",
+      "public.assistance_read",
+      "public.quality_batch_prepare"
+    ]
+  },
+  {
+    "version": "20261209094743",
+    "name": "editorial_venue_evidence",
+    "file": "supabase/migrations/20261209094743_editorial_venue_evidence.sql",
+    "local_sha256": "ca284f7b0fff1a4bed387796fb3c34d6be3e1b652ae930157e632f4e298ab1f7",
+    "history_statement_digest": "93b2685636c1944154fedc6605b6a7b34cffbbbc2966bd854e0cd92edc9dc6d3",
+    "comparison": "matched",
+    "previous": "20261209065300",
+    "ddl_hints": [
+      "machimoa_review.candidate_quality_context",
+      "machimoa_review.editorial_evidence"
+    ]
+  },
+  {
+    "version": "20261210153703",
+    "name": "reservation_operation_date_provenance",
+    "file": "supabase/migrations/20261210153703_reservation_operation_date_provenance.sql",
+    "local_sha256": "82e797c73abdb1536c6ba2b77696d8be697afc154e2c6d23aeecee8f33bf7806",
+    "history_statement_digest": "9c690d843eba31ea9c0c3410a4f30952b60eef25fd5a09d6e710359d237d3d9c",
+    "comparison": "matched",
+    "previous": "20261209094743",
+    "ddl_hints": [
+      "machimoa_review.reservation_source_operation_periods"
+    ]
+  }
+]

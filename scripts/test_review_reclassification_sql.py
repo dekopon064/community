@@ -1,5 +1,6 @@
 """Fresh synthetic database, existing verified network-none PostgreSQL only."""
 import argparse
+import os
 import json
 import subprocess
 from pathlib import Path
@@ -7,7 +8,7 @@ from uuid import uuid4
 
 ROOT = Path(__file__).resolve().parents[1]
 args = argparse.ArgumentParser()
-args.add_argument('--container', default='machimoa-program-ai-5689d361')
+args.add_argument('--container', required=True)
 args.add_argument('--database')
 args.add_argument('--setup-only', action='store_true')
 args.add_argument('--cases',choices=['all','generic','narrow','public'],default='all')
@@ -22,13 +23,16 @@ def docker(parts, body=None):
         raise RuntimeError(result.stderr.decode('utf-8').strip())
     return result.stdout.decode('utf-8').strip()
 
+if not __debug__ or os.environ.get('DOCKER_HOST') or os.environ.get('DOCKER_CONTEXT'):
+    raise RuntimeError('Require assertions and local Docker context')
 resource = json.loads(docker(['inspect', ARGS.container]))[0]
 assert resource['State']['Running'] and resource['HostConfig']['NetworkMode'] == 'none'
 assert not resource['HostConfig'].get('PortBindings') and not resource['Mounts']
 assert resource['Config']['Labels'].get('machimoa.purpose') == 'isolated-program-ai-concurrency'
 context = json.loads(docker(['context', 'inspect']))[0]
-assert context['Endpoints']['docker']['Host'] == 'npipe:////./pipe/dockerDesktopLinuxEngine'
-free = int(docker(['exec', ARGS.container, 'df', '-B1', '/var/lib/postgresql/data']).splitlines()[-1].split()[3])
+endpoint = context['Endpoints']['docker']['Host']
+assert endpoint == 'npipe:////./pipe/dockerDesktopLinuxEngine' or endpoint.startswith('unix:///')
+free = int(docker(['exec', ARGS.container, 'df', '-B1', '/tmp']).splitlines()[-1].split()[3])
 assert free >= 64 * 1024 * 1024
 DB = ARGS.database or 'review_reclass_' + uuid4().hex[:12]
 assert DB.startswith('review_reclass_') and DB.replace('_', '').isalnum()
@@ -52,6 +56,8 @@ if not ARGS.database or ARGS.prepare_tail:
     folder = ROOT / 'supabase/migrations'
     def predecessor(name):
         target = folder / name
+        if not target.exists():
+            target = ROOT / 'supabase/recovery/archive' / name
         if not target.exists() and ARGS.fixture_root:
             target = ARGS.fixture_root / 'supabase/migrations' / name
         return target.read_text(encoding='utf-8')
@@ -78,14 +84,8 @@ if not ARGS.database or ARGS.prepare_tail:
         except RuntimeError as e:
             print('predecessor installation stopped:', p.name, flush=True)
             raise e
-    # Reuse the exact local metadata fixture used by the prior filter SQL checks.
-    # This is NOT a Production read or a guard alteration.
-    temp = Path.home() / 'AppData/Local/Temp'
-    dismissal = json.loads((temp/'machimoa_admin_ops_dismiss_20261006.json').read_text(encoding='utf-8'))
-    sql(';\n'.join(dismissal[0]['statements'])+';')
-    definitions = json.loads((temp/'machimoa_admin_ops_current_defs_20261006.json').read_text(encoding='utf-8'))
-    for definition in definitions.values():
-        if definition: sql(definition+';')
+    sql(predecessor('20261003000500_admin_review_trash_dismiss.sql'))
+    sql((ROOT / 'supabase/recovery/legacy-body-endings.sql').read_text(encoding='utf-8'))
     for name in ['20261006051000_admin_operations_myseoul_trash.sql', '20261006090222_reviewed_content_temporal_processing.sql', '20261007090144_content_filter_contract.sql', '20261007115846_content_filter_registration_attempts.sql']:
         sql(predecessor(name))
 if ARGS.install_new:

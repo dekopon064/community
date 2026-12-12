@@ -57,6 +57,10 @@ def run_cases(sql, root, only="all"):
     run=scalar("(select id from machimoa_review.ingest_runs where source_id='myseoul_program' and status='running' order by started_at desc limit 1)")
     if not run:run=scalar("(select run_id from public.start_ingest_run('myseoul_program',3600))")
     base=next(x['item'] for x in fixtures()['fixtures'] if x['name']=='personal')
+    # This suite stops at the October 10 schema, before foreignerProgram existed.
+    base = copy.deepcopy(base)
+    for key in ('data', 'evidence'):
+        base['filterFacts'][key].pop('foreignerProgram', None)
     def observe():
         p=copy.deepcopy(base);old=p['external_key'].split(':')[-1];new=uuid4().hex.upper()
         p=json.loads(json.dumps(p).replace(old,new));p['revision_hash']=uuid4().hex*2;p['myseoul_facts']['source_revision']=p['revision_hash']
