@@ -584,6 +584,7 @@ class PlanWorkerTests(unittest.TestCase):
         with self.assertRaises(ProbeError):
             session.access_token()
 
+    @patch("ingest.ai_provider.STANDALONE_GENERATION_ENABLED", True)
     def test_cli_helpers_authenticate_before_db_and_clear_session_on_failure(self):
         import run_ingest_architecture as cli
         adapter, _, session = self.adapter()

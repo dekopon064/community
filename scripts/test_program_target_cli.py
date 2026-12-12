@@ -11,6 +11,7 @@ ARGS = ["--source-item-id", "00000000-0000-4000-8000-000000000002",
         "--revision", "a" * 64, "--project-ref", "abcdefghijklmnopqrst"]
 
 
+@patch("ingest.ai_provider.STANDALONE_GENERATION_ENABLED", True)
 class TargetCLITests(unittest.TestCase):
     def call(self, args, callback):
         out = io.StringIO()

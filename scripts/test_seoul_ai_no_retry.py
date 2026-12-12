@@ -223,6 +223,7 @@ class NoRetryTests(unittest.TestCase):
             summarize_ko=forbidden, translate_ja=forbidden, no_retry=True)
         self.assertEqual(r.state_unknown, 1)
 
+    @patch("ingest.ai_provider.STANDALONE_GENERATION_ENABLED", True)
     def test_cli_explicit_option_and_validation_only(self):
         from run_seoul_program_ai import main as normal
         from run_reclassified_content_ai import main as classified

@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import os
+import sys
 
 PROVIDER_ANTHROPIC = "anthropic"
 PROVIDER_OPENAI = "openai"
@@ -16,6 +17,17 @@ MISSING_AI_PROVIDER = "missing_ai_provider"
 INVALID_AI_PROVIDER = "invalid_ai_provider"
 MISSING_ANTHROPIC_API_KEY = "missing_anthropic_api_key"
 MISSING_OPENAI_API_KEY = "missing_openai_api_key"
+
+
+# Only the signed PC worker starts content generation. Not an env/CLI override.
+STANDALONE_GENERATION_ENABLED = False
+
+
+def standalone_generation_blocked() -> bool:
+    if STANDALONE_GENERATION_ENABLED:
+        return False
+    print("standalone_generation_disabled_use_pc_worker", file=sys.stderr)
+    return True
 
 
 class ProviderError(Exception):

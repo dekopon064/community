@@ -63,7 +63,7 @@ def run_ingest_architecture(
     translate_ja: Callable[..., tuple[str | None, str | None, str, str | None]] | None = None,
     enqueue: Callable[..., dict[str, Any]] | None = None,
     revision_precheck: Callable[..., bool] | None = None,
-    run_ai: bool = True,
+    run_ai: bool = False,
     ai_limit: int = AI_CLAIM_LIMIT,
     page_limit: int | None = None,
     force_full_range: bool = False,

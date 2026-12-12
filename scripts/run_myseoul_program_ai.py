@@ -1,4 +1,4 @@
-"""One explicit My Seoul+ target. Validation only unless --execute is supplied.
+"""One explicit My Seoul+ target. Validation only. Generate via the admin PC worker.
 
 No environment-file loading, collection, activation, publication, or retry loop.
 """
@@ -64,8 +64,11 @@ def main(argv: Sequence[str] | None = None, *, execute: Callable | None = None) 
     parser.add_argument("--source-item-id", required=True, type=target_id)
     parser.add_argument("--revision", required=True, type=revision_hash)
     parser.add_argument("--project-ref", required=True, type=project_ref)
-    parser.add_argument("--execute", action="store_true", help="Explicitly allow one claim and provider job; separate approval required.")
+    parser.add_argument("--execute", action="store_true", help="retired: standalone generation disabled")
     args = parser.parse_args(argv)
+    from ingest.ai_provider import standalone_generation_blocked
+    if args.execute and standalone_generation_blocked():
+        return 1
     if not args.execute:
         from ingest.ai_provider import provider_validation_limits
         print(json.dumps({"mode": "validation_only", "source": "myseoul_program",

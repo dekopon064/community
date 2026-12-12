@@ -29,9 +29,12 @@ def main(argv=None,*,execute=None):
     parser.add_argument('--revision',required=True,type=revision_hash)
     parser.add_argument('--classification-version',required=True,type=int)
     parser.add_argument('--project-ref',required=True,type=project_ref)
-    parser.add_argument('--execute',action='store_true')
+    parser.add_argument('--execute',action='store_true',help='retired: standalone generation disabled')
     parser.add_argument('--no-retry',action='store_true',help='Seoul only: bind terminal failure without retry registration.')
     args=parser.parse_args(argv)
+    from ingest.ai_provider import standalone_generation_blocked
+    if args.execute and standalone_generation_blocked():
+        return 1
     if args.classification_version<1:parser.error('invalid_classification_version')
     if not args.execute:
         from ingest.ai_provider import provider_validation_limits

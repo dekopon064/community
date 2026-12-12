@@ -1,9 +1,6 @@
 name: AI queue
 
 on:
-  schedule:
-    - cron: '0 10 * * *'
-      timezone: Asia/Seoul
   workflow_dispatch:
 
 permissions:
@@ -15,7 +12,8 @@ concurrency:
 
 jobs:
   ai:
-    if: github.ref == 'refs/heads/main'
+    # Retired. Re-enabling Actions alone must not start a provider job.
+    if: github.ref == 'refs/heads/main' && false
     runs-on: ubuntu-latest
     # The DB claim lease is 600 seconds; end this run before it can be reclaimed.
     timeout-minutes: 9
@@ -34,5 +32,5 @@ jobs:
           SUPABASE_SERVICE_KEY: ${{ secrets.SUPABASE_SERVICE_KEY }}
           AI_PROVIDER: ${{ vars.AI_PROVIDER }}
           ANTHROPIC_API_KEY: ${{ secrets.ANTHROPIC_API_KEY }}
-          AI_LIMIT: ${{ github.event_name == 'schedule' && '5' || '1' }}
+          AI_LIMIT: '1'
         run: python scripts/run_ingest_architecture.py --ai-only --execute --ai-limit "$AI_LIMIT"

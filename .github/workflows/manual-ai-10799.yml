@@ -12,7 +12,8 @@ concurrency:
 
 jobs:
   ai:
-    if: github.ref == 'refs/heads/main'
+    # Retired. Re-enabling Actions alone must not start a provider job.
+    if: github.ref == 'refs/heads/main' && false
     runs-on: ubuntu-latest
     # The claim lease is 600 seconds; stop before another worker can reclaim it.
     timeout-minutes: 9

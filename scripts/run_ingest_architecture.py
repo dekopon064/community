@@ -10,6 +10,7 @@ from typing import Any, Sequence
 
 from ingest.ai_provider import (
     INVALID_AI_PROVIDER,
+    standalone_generation_blocked,
     PROVIDER_ANTHROPIC,
     PROVIDER_OPENAI,
     PROVIDER_CHATGPT_PLAN,
@@ -164,12 +165,12 @@ def _build_parser() -> argparse.ArgumentParser:
     parser.add_argument(
         "--run-ai",
         action="store_true",
-        help="process global AI queue after source complete",
+        help="retired: generating after collection is disabled",
     )
     parser.add_argument(
         "--ai-only",
         action="store_true",
-        help="process global AI queue without source ingest or Youth API",
+        help="retired: use the admin PC worker to generate candidates",
     )
     parser.add_argument(
         "--ai-limit",
@@ -354,6 +355,8 @@ def main(argv: Sequence[str] | None = None) -> int:
     provider: str | None = None
     provider_key: str | None = None
     if args.run_ai or args.ai_only:
+        if standalone_generation_blocked():
+            return 1
         try:
             provider, provider_key = require_configured_provider()
         except ProviderError as exc:

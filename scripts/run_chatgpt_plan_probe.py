@@ -120,12 +120,15 @@ def execute(*, diagnostic_session=False):
 
 def main():
     parser=argparse.ArgumentParser(description=__doc__)
-    parser.add_argument('--execute',action='store_true')
+    parser.add_argument('--execute',action='store_true',help='retired: standalone generation disabled')
     parser.add_argument('--diagnostic-session',action='store_true')
     args=parser.parse_args()
     if not args.execute:
         print(json.dumps({'mode':'validation_only','network_calls':0,'db_connected':False,'api_key_fallback':False}))
         return 0
+    from ingest.ai_provider import standalone_generation_blocked
+    if standalone_generation_blocked():
+        return 1
     try:return execute(diagnostic_session=args.diagnostic_session)
     except ProbeError as exc:
         print(json.dumps({'status':'blocked','code':exc.code,'fallback':False}),flush=True);return 1

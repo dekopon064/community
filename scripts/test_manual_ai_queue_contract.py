@@ -1,4 +1,4 @@
-"""Offline contracts for scheduled and manual un-targeted AI queue runs."""
+"""Retired automation policy and isolated legacy queue behavior."""
 
 from __future__ import annotations
 
@@ -32,19 +32,19 @@ def _items(store: MemoryIngestStore, *keys: str):
 
 
 class ManualAiQueueContractTests(unittest.TestCase):
-    def test_workflow_schedules_five_jobs_and_keeps_manual_one_job(self) -> None:
+    def test_workflow_has_no_schedule_and_even_manual_dispatch_is_blocked(self) -> None:
         workflow = WORKFLOW.read_text(encoding="utf-8")
-        self.assertIn("schedule:", workflow)
-        self.assertIn("cron: '0 10 * * *'", workflow)
-        self.assertIn("timezone: Asia/Seoul", workflow)
+        self.assertNotIn("schedule:", workflow)
+        self.assertNotIn("cron:", workflow)
+        self.assertNotIn("timezone:", workflow)
         self.assertIn("workflow_dispatch:", workflow)
         self.assertNotIn("push:", workflow)
         self.assertIn("permissions:\n  contents: read", workflow)
         self.assertIn("group: machimoa-ingest-production", workflow)
         self.assertIn("cancel-in-progress: false", workflow)
         self.assertIn("environment: machimoa-ingest-production", workflow)
-        self.assertIn("if: github.ref == 'refs/heads/main'", workflow)
-        self.assertIn("AI_LIMIT: ${{ github.event_name == 'schedule' && '5' || '1' }}", workflow)
+        self.assertIn("if: github.ref == 'refs/heads/main' && false", workflow)
+        self.assertIn("AI_LIMIT: '1'", workflow)
         self.assertIn('--ai-only --execute --ai-limit "$AI_LIMIT"', workflow)
         self.assertNotIn("--ai-source-item-id", workflow)
         self.assertNotIn("--ai-revision-hash", workflow)

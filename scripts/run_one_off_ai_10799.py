@@ -17,7 +17,8 @@ from pathlib import Path
 from typing import Any
 
 from ingest.ai_claude import ClaudeAdapter
-from ingest.ai_provider import PROVIDER_ANTHROPIC, ProviderError, require_configured_provider
+from ingest.ai_provider import (PROVIDER_ANTHROPIC, ProviderError, require_configured_provider,
+                                standalone_generation_blocked)
 from ingest.ai_queue_rpc import enqueue_curation_candidate, is_latest_source_revision
 from ingest.ai_worker import AI_PROCESSED, AiWorkerResult, process_ai_jobs
 from ingest.models import ClaimedJob
@@ -200,8 +201,10 @@ def run_one_off(
 
 def main() -> int:
     parser = argparse.ArgumentParser(description="Revision-pinned one-off AI input")
-    parser.add_argument("--execute", action="store_true")
+    parser.add_argument("--execute", action="store_true", help="retired: standalone generation disabled")
     args = parser.parse_args()
+    if args.execute and standalone_generation_blocked():
+        return 1
     try:
         evidence = load_evidence()
     except ValueError as exc:

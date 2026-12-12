@@ -340,6 +340,7 @@ class CliArgumentTests(unittest.TestCase):
         create.assert_not_called()
         run.assert_not_called()
 
+    @patch("ingest.ai_provider.STANDALONE_GENERATION_ENABLED", True)
     def test_missing_ai_provider_has_no_io(self) -> None:
         env = {
             "SUPABASE_URL": "https://example.invalid",
@@ -363,6 +364,7 @@ class CliArgumentTests(unittest.TestCase):
         create.assert_not_called()
         run.assert_not_called()
 
+    @patch("ingest.ai_provider.STANDALONE_GENERATION_ENABLED", True)
     def test_ai_limit_is_passed_through(self) -> None:
         env = {
             "SUPABASE_URL": "https://example.invalid",
@@ -484,6 +486,7 @@ class CliExecutionBoundaryTests(unittest.TestCase):
         helpers.assert_not_called()
         run.assert_not_called()
 
+    @patch("ingest.ai_provider.STANDALONE_GENERATION_ENABLED", True)
     def test_anthropic_loader_failure_has_no_fallback(self) -> None:
         argv = [
             "--source",
@@ -918,6 +921,7 @@ def _ai_only_result(
     )
 
 
+@patch("ingest.ai_provider.STANDALONE_GENERATION_ENABLED", True)
 class CliProviderAndAiOnlyTests(unittest.TestCase):
     def _run(
         self,

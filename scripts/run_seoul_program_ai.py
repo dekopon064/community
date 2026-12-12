@@ -1,4 +1,4 @@
-"""One explicit Seoul target. Validation only unless --execute is supplied.
+"""One explicit Seoul target. Validation only. Generate via the admin PC worker.
 
 No environment-file loading, collection, activation, publication, or retry loop.
 """
@@ -88,9 +88,12 @@ def main(argv: Sequence[str] | None = None, *, execute: Callable | None = None) 
     parser.add_argument('--max-jobs',type=int)
     parser.add_argument('--queue-pages',type=int)
     parser.add_argument("--project-ref", required=True, type=project_ref)
-    parser.add_argument("--execute", action="store_true", help="Explicitly allow one claim and provider job; separate approval required.")
+    parser.add_argument("--execute", action="store_true", help="retired: standalone generation disabled")
     parser.add_argument('--no-retry', action='store_true', help='Bind this attempt to terminal failure without retry registration.')
     args = parser.parse_args(argv)
+    from ingest.ai_provider import standalone_generation_blocked
+    if args.execute and standalone_generation_blocked():
+        return 1
     queue=args.max_jobs is not None or args.queue_pages is not None
     if queue:
         if args.source_item_id or args.revision or args.max_jobs is None or args.queue_pages is None or not 1<=args.max_jobs<=25 or not 1<=args.queue_pages<=5:
