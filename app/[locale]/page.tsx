@@ -66,6 +66,8 @@ async function HomeContents({ locale }: { locale: string }) {
     learning: display(selection.sections.learning),
   };
   return <HomeExperience locale={locale} headline={headline} intro={t("intro")}
+    mobileIntro={t("mobileIntro")} mobileHeadline={locale === "ko" ? t("mobileHeadline") : undefined}
+    mobileSettlement={locale === "ja" ? t("mobileSettlement") : undefined}
     items={items} sections={sections} weekly={weeklyOutings(rows, now, locale)}
     settlement={locale === "ja" ? settlementArticles(rows) : []}
     topicLabels={Object.fromEntries(["culture_experience", "language_learning", "employment_career"].map(key => [key, filters(`programTopics.${key}`)]))} />;

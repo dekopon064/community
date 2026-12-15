@@ -7,6 +7,7 @@ import http from 'node:http';
 import https from 'node:https';
 import net from 'node:net';
 import ts from 'typescript';
+import { Children, Suspense } from 'react';
 import { renderToStaticMarkup } from 'react-dom/server';
 
 // Tests import the real route -> public localization -> selection -> components.
@@ -194,7 +195,10 @@ async function route(rows, locale, time) {
   };
   try {
     const outer = await Home({ params: Promise.resolve({ locale }) });
-    return await outer.props.children.type(outer.props.children.props);
+    // Home also renders sibling WebSite metadata. Exercise the real content loader.
+    const boundary = Children.toArray(outer.props.children).find(child => child.type === Suspense);
+    const contents = boundary.props.children;
+    return await contents.type(contents.props);
   } finally { globalThis.Date = Clock; }
 }
 await test('actual route localizes public sections, bounds one color read and leaks no private payload', async () => {
@@ -215,6 +219,9 @@ await test('actual route localizes public sections, bounds one color read and le
     assert.equal(rpcCalls.filter(x=>x.name==='public_home_featured_pins').length,1); assert.equal(rpcCalls.filter(x=>x.name==='public_home_card_colors')[0].args.p_ids.length,2);
     assert(result.props.items.every(x => x.tone === 'purple' && x.toneManual));
     const html = renderToStaticMarkup(result);
+    const copy = globalThis.homeTest.messages.Home;
+    assert(html.includes(copy.intro) && html.includes(copy.mobileIntro));
+    assert(html.includes(locale === 'ja' ? copy.mobileSettlement : copy.mobileHeadline));
     for (const label of [locale === 'ko' ? '생활 안내' : '暮らしのガイド', 'culture', 'learn', 'event']) assert(html.includes(label));
     assert(!html.includes('home-deadline-title'));
     assert(html.includes('href="/feedback"')); assert(html.includes('topic=daily_safety')); assert(html.includes('data-tone="purple"'));

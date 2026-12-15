@@ -73,7 +73,7 @@ export default function CurationExplorer({
 
       <section aria-labelledby="curation-results-title" className="min-w-0">
         <Suspense fallback={<p role="status" className="text-info-muted">{t('loading')}</p>}>
-          <PublicCurationList items={filtered.map(publicCurationItem)} category={supportsExploration(selectedCategory)?selectedCategory:undefined} todayKst={todayKst} nowIso={nowIso}/>
+          <PublicCurationList isPolicy={selectedCategory==='policy'} items={filtered.map(publicCurationItem)} category={supportsExploration(selectedCategory)?selectedCategory:undefined} todayKst={todayKst} nowIso={nowIso}/>
         </Suspense>
       </section>
     </div>

@@ -1,9 +1,8 @@
 import type { Metadata } from "next";
 import { cache } from "react";
 import { notFound } from "next/navigation";
-import { ChevronLeft } from "lucide-react";
+import CurationBackLink from "@/app/components/CurationBackLink";
 import { getTranslations, setRequestLocale } from "next-intl/server";
-import Link from "@/app/components/PublicNavigationLink";
 import CategoryIcon from "@/app/components/CategoryIcon";
 import CurationPeriodText from "@/app/components/CurationPeriodText";
 import CurationTrustPanel from "@/app/components/CurationTrustPanel";
@@ -40,7 +39,6 @@ export default async function InfoDetailPage({ params }: PageProps<"/[locale]/in
   setRequestLocale(locale);
   const item = await getPublicArticle(id, locale);
 
-  const t = await getTranslations("InfoDetail");
   const categoriesT = await getTranslations("Categories");
   const periodInput = {
     category: item.userCategory,
@@ -59,15 +57,7 @@ export default async function InfoDetailPage({ params }: PageProps<"/[locale]/in
     <div className="mx-auto min-h-[60vh] max-w-6xl bg-canvas px-5 pt-5 pb-24 md:px-8 md:pt-12 lg:px-10 lg:pt-16"
       data-ga4-content-slug={id} data-ga4-content-language={locale} data-ga4-content-title={item.title}>
       <CurationDetailHeading
-        back={(
-          <Link
-            href={item.userCategory ? `/info/category/${item.userCategory}` : "/info"}
-            className="inline-flex min-h-11 items-center gap-1 text-sm font-semibold text-ink-sub transition-colors hover:text-ink"
-          >
-            <ChevronLeft className="h-4 w-4" aria-hidden="true" />
-            {t("back")}
-          </Link>
-        )}
+        back={<CurationBackLink locale={locale} category={item.userCategory} />}
         url={gallery.length?null:item.source_image_url}
         title={item.title}
         locale={locale}

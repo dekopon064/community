@@ -45,3 +45,8 @@
   .header { border-bottom-color: CanvasText; }
   .navLink[aria-current="page"] { border-bottom-color: LinkText; }
 }
+
+@media (max-width: 400px) {
+  .mobileNavigation:lang(ja) { padding-inline: 12px; }
+  .mobileNavigation:lang(ja) > div { gap: 8px; justify-content: space-between; }
+}

@@ -10,8 +10,14 @@ import type { WeeklyEntry, settlementArticles } from '../lib/homeEditions';
 import styles from './HomeExperience.module.css';
 import css from './HomeEditions.module.css';
 
-export default function HomeExperience({ locale, headline, intro, items, sections, topicLabels, settlement = [], weekly }: {
-  locale: string; headline: string[]; intro: string; items: readonly HomeItem[];
+function responsiveText(full: string, compact?: string) {
+  if (!compact) return full;
+  return <><span className={css.fullCopy}>{full}</span><span className={css.shortCopy}>{compact}</span></>;
+}
+
+export default function HomeExperience({ locale, headline, intro, mobileHeadline, mobileIntro, mobileSettlement, items, sections, topicLabels, settlement = [], weekly }: {
+  locale: string; headline: string[]; intro: string; mobileHeadline?: string; mobileIntro?: string; mobileSettlement?: string;
+  items: readonly HomeItem[];
   sections?: HomeSections; topicLabels: Record<string,string>; settlement?: ReturnType<typeof settlementArticles>; weekly?: { label: string; items: WeeklyEntry[] };
 }) {
   const ja = locale === 'ja', words = homeWords(locale);
@@ -35,8 +41,13 @@ export default function HomeExperience({ locale, headline, intro, items, section
         <Link href="/info/category/event">{words.eventList}<HomeArrow /></Link></div>}
   </section>;
   return <div className={`${styles.home} ${css.edition} public-readable`}>
-    <section className={`${styles.intro} ${css.intro}`}><h1>{headline.join(ja ? '' : ' ')}</h1><p>{intro}</p>
-      {ja && <nav className={css.routes} aria-label="目的から探す"><a href="#settle">{prepareTitle} ↓</a><a href="#week">{weeklyTitle} ↓</a></nav>}
+    <section className={`${styles.intro} ${css.intro}`}>
+      <h1>{responsiveText(headline.join(ja ? '' : ' '), mobileHeadline)}</h1>
+      <p>{responsiveText(intro, mobileIntro)}</p>
+      {ja && <nav className={css.routes} aria-label="目的から探す">
+        <Link href="#settle">{responsiveText(prepareTitle, mobileSettlement)} ↓</Link>
+        <Link href="#week">{weeklyTitle} ↓</Link>
+      </nav>}
     </section>
     {ja && <div className={css.dual}>
       <section id="settle" aria-labelledby="settle-title" className={css.section}>

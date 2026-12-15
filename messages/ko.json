@@ -42,6 +42,8 @@
     "searchTitle": "마치모아 | 한국 생활·문화체험 안내",
     "sectionTitle": "지금 살펴볼 정보",
     "headline": "서울에서 보고 즐길 거리, 어디부터 가볼까요?",
+    "mobileIntro": "전시·공연·전통문화 체험 일정을 살펴보세요.",
+    "mobileHeadline": "서울에서 보고 즐길 거리",
     "headlineParts": [
       "서울에서 보고 즐길 거리,",
       "어디부터 가볼까요?"
@@ -75,6 +77,8 @@
     "atAGlance": "한눈에 보기",
     "publishedAt": "공개일",
     "emptyTitle": "아직 공개된 정보가 없습니다.",
+    "policyEmptyTitle": "현재 공개된 정책 정보가 없습니다.",
+    "livingGuideAction": "생활 안내 보기",
     "emptyDescription": "준비된 정보부터 차례로 소개합니다.",
     "filteredEmptyTitle": "이 카테고리에는 정보가 없습니다.",
     "filteredEmptyDescription": "다른 카테고리를 선택해 보세요.",
@@ -120,6 +124,8 @@
   },
   "InfoDetail": {
     "back": "목록으로",
+    "backHome": "홈으로",
+    "backResults": "검색 결과로",
     "publishedAt": "공개일"
   },
   "InfoTrust": {

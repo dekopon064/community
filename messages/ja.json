@@ -42,6 +42,8 @@
     "searchTitle": "マチモア｜韓国の暮らし・文化体験ガイド",
     "sectionTitle": "いま見ておきたい情報",
     "headline": "韓国で暮らす、街を楽しむ",
+    "mobileIntro": "空港から韓国での暮らしまで。展覧会やイベントも日本語で紹介します。",
+    "mobileSettlement": "韓国生活の準備",
     "headlineParts": [
       "韓国で暮らす、",
       "街を楽しむ"
@@ -75,6 +77,8 @@
     "atAGlance": "ひと目でわかる概要",
     "publishedAt": "公開日",
     "emptyTitle": "公開中の情報はまだありません。",
+    "policyEmptyTitle": "現在、掲載中の政策情報はありません。",
+    "livingGuideAction": "暮らしのガイドを見る",
     "emptyDescription": "準備が整った情報から、順次公開します。",
     "filteredEmptyTitle": "このカテゴリーの情報はありません。",
     "filteredEmptyDescription": "別のカテゴリーを選んでください。",
@@ -120,6 +124,8 @@
   },
   "InfoDetail": {
     "back": "一覧へ戻る",
+    "backHome": "ホームに戻る",
+    "backResults": "検索結果に戻る",
     "publishedAt": "公開日"
   },
   "InfoTrust": {
