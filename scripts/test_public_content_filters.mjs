@@ -130,6 +130,18 @@ for(const locale of ['ko','ja']){
   test(locale+' filter-empty differs from genuinely empty content',()=>{const html=renderToStaticMarkup(React.createElement(List,{items:[program()],category:'program',todayKst:'2026-10-08',nowIso:new Date(now).toISOString()}));assert(html.includes(globalThis.testMessages.Info.searchEmptyTitle));assert(html.includes(globalThis.testMessages.PublicFilters.reset));});
   globalThis.testParams='';
   test(locale+' policy and living have no new filter UI',()=>{for(const category of ['policy','living']){const html=renderToStaticMarkup(React.createElement(Explorer,{curations:[{...row,...item('old',category)}],selectedCategory:category,todayKst:'2026-10-08',nowIso:new Date(now).toISOString()}));assert(!html.includes(globalThis.testMessages.PublicFilters.conditions));}});
+  test(locale+' only an empty policy category directs readers to living guides',()=>{
+    const render=category=>renderToStaticMarkup(React.createElement(Explorer,{curations:[],selectedCategory:category,todayKst:'2026-10-08',nowIso:new Date(now).toISOString()}));
+    const info=globalThis.testMessages.Info;
+    const empty=render('policy');
+    assert(empty.includes(info.policyEmptyTitle)&&empty.includes(info.livingGuideAction));
+    assert(empty.includes('href="/info/category/living"'));
+    assert(!render('living').includes(info.livingGuideAction));
+    globalThis.testParams='q=example';
+    const search=render('policy');
+    assert(!search.includes(info.livingGuideAction)&&search.includes(globalThis.testMessages.PublicSearch.resetAll));
+    globalThis.testParams='';
+  });
   test(locale+' no content shows genuine empty state',()=>{const html=renderToStaticMarkup(React.createElement(List,{items:[],category:'event',todayKst:'2026-10-08',nowIso:new Date(now).toISOString()}));assert(html.includes(globalThis.testMessages.Info.emptyTitle));assert(!html.includes(globalThis.testMessages.Info.searchEmptyTitle));});
   test(locale+' existing image and card destinations are preserved',()=>{const html=renderToStaticMarkup(React.createElement(List,{items:[{...program(),source_image_url:'https://global.seoul.go.kr/synthetic-poster.jpg'}],category:'program',todayKst:'2026-10-08',nowIso:new Date(now).toISOString()}));assert(html.includes('src="https://global.seoul.go.kr/synthetic-poster.jpg"'));assert(html.includes('referrerPolicy="no-referrer"'));assert.equal((html.match(/href="\/info\/p"/g)||[]).length,2);});
   test(locale+' program comparison shows confirmed facts without onsite or invented unknown values',()=>{
